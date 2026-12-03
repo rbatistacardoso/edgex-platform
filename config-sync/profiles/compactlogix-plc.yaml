@@ -1,0 +1,77 @@
+name: "CompactLogix-PLC-Profile"
+manufacturer: "Rockwell Automation"
+model: "CompactLogix-5380"
+description: "EdgeX v4 EtherNet/IP CIP tag profile for Allen-Bradley CompactLogix controllers"
+labels:
+  - "ethernetip"
+  - "compactlogix"
+
+deviceResources:
+  - name: "MotorSpeed"
+    description: "Main drive motor speed"
+    isHidden: false
+    attributes:
+      tagName: "Motor_Speed"
+    properties:
+      valueType: "Float32"
+      readWrite: "R"
+      units: "RPM"
+
+  - name: "CycleCount"
+    description: "Total production cycle counter"
+    isHidden: false
+    attributes:
+      tagName: "Cycle_Count"
+    properties:
+      valueType: "Int32"
+      readWrite: "R"
+      units: "cycles"
+
+  - name: "FaultCode"
+    description: "Active controller fault code (0 = no fault)"
+    isHidden: false
+    attributes:
+      tagName: "Fault_Code"
+    properties:
+      valueType: "Int16"
+      readWrite: "R"
+
+  - name: "SpeedSetpoint"
+    description: "Target motor speed setpoint"
+    isHidden: false
+    attributes:
+      tagName: "Speed_Setpoint"
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+      units: "RPM"
+
+  - name: "RunEnable"
+    description: "Controller run permission flag"
+    isHidden: false
+    attributes:
+      tagName: "Run_Enable"
+    properties:
+      valueType: "Bool"
+      readWrite: "RW"
+
+deviceCommands:
+  - name: "PlcTelemetry"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "MotorSpeed"
+      - deviceResource: "CycleCount"
+      - deviceResource: "FaultCode"
+
+  - name: "SetSpeed"
+    readWrite: "RW"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "SpeedSetpoint"
+
+  - name: "SetRun"
+    readWrite: "RW"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "RunEnable"

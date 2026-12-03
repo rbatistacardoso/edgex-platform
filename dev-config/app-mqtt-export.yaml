@@ -1,0 +1,44 @@
+Writable:
+  LogLevel: "INFO"
+  StoreAndForward:
+    Enabled: true
+    RetryInterval: "30s"
+    MaxRetryCount: 100
+  Pipeline:
+    ExecutionOrder: "Transform, MQTTExport"
+    Functions:
+      Transform:
+        Parameters:
+          Type: "json"
+      MQTTExport:
+        Parameters:
+          BrokerAddress: "tcp://external-mqtt-broker:1883"
+          Topic: "lab-dev/bench-01/gw-01/{profilename}/{devicename}"
+          SecretName: ""
+          ClientId: "edgex-lab-dev-bench-01-gw-01"
+          QOS: "0"
+          AutoReconnect: "true"
+          MaxReconnectInterval: ""
+          KeepAlive: ""
+          ConnectTimeout: ""
+          Retain: "false"
+          SkipVerify: "false"
+          AuthMode: "none"
+          PersistOnError: "true"
+          WillEnabled: "false"
+          WillPayload: ""
+          WillQos: "0"
+          WillRetained: "false"
+          WillTopic: ""
+          PreConnect: "true"
+          PreConnectRetryCount: ""
+          PreConnectRetryInterval: ""
+
+Service:
+  Host: "edgex-app-mqtt-export"
+  Port: 59703
+  StartupMsg: "app-mqtt-export has started"
+
+MessageBus:
+  Optional:
+    ClientId: "app-mqtt-export"

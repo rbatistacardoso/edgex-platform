@@ -1,0 +1,89 @@
+name: "Sample-Power-Meter-Profile"
+manufacturer: "Simulated"
+model: "Modbus-PM-v4"
+description: "EdgeX v4 Modbus TCP profile for power meters (0-based offsets)"
+labels:
+  - "modbus-tcp"
+  - "power-meter"
+
+deviceResources:
+  - name: "Voltage"
+    description: "Line voltage (30001 -> offset 0)"
+    isHidden: false
+    attributes:
+      primaryTable: "INPUT_REGISTERS"
+      startingAddress: 0
+    properties:
+      valueType: "Uint16"
+      readWrite: "R"
+      scale: 0.1
+      units: "V"
+
+  - name: "Current"
+    description: "Line current (30002 -> offset 1)"
+    isHidden: false
+    attributes:
+      primaryTable: "INPUT_REGISTERS"
+      startingAddress: 1
+    properties:
+      valueType: "Uint16"
+      readWrite: "R"
+      scale: 0.01
+      units: "A"
+
+  - name: "ActivePower"
+    description: "Active power in kW (40001-40002 -> offset 0, IEEE-754 big-endian)"
+    isHidden: false
+    attributes:
+      primaryTable: "HOLDING_REGISTERS"
+      startingAddress: 0
+      isByteSwap: false
+      isWordSwap: false
+    properties:
+      valueType: "Float32"
+      readWrite: "R"
+      scale: 1.0
+      units: "kW"
+
+  - name: "PowerLimitSetpoint"
+    description: "Configurable power limit setpoint in Watts (40003 -> offset 2)"
+    isHidden: false
+    attributes:
+      primaryTable: "HOLDING_REGISTERS"
+      startingAddress: 2
+    properties:
+      valueType: "Uint16"
+      readWrite: "RW"
+      scale: 1.0
+      units: "W"
+
+  - name: "RelayEnable"
+    description: "Output relay coil state (00001 -> offset 0)"
+    isHidden: false
+    attributes:
+      primaryTable: "COILS"
+      startingAddress: 0
+    properties:
+      valueType: "Bool"
+      readWrite: "RW"
+
+deviceCommands:
+  - name: "ElectricalTelemetry"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "Voltage"
+      - deviceResource: "Current"
+      - deviceResource: "ActivePower"
+
+  - name: "PowerSetpoint"
+    readWrite: "RW"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "PowerLimitSetpoint"
+
+  - name: "ControlRelay"
+    readWrite: "RW"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "RelayEnable"

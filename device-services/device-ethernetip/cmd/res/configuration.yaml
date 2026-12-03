@@ -1,0 +1,22 @@
+Writable:
+  LogLevel: INFO
+  Reading:
+    ReadingUnits: true
+
+Service:
+  Host: "localhost"
+  Port: 59902
+  StartupMsg: "device-ethernetip started"
+
+MessageBus:
+  Optional:
+    ClientId: "device-ethernetip"
+
+Device:
+  AsyncBufferSize: 1
+  ProfilesDir: ""
+  DevicesDir: ""
+  ProvisionWatchersDir: ""
+  Discovery:
+    Enabled: false
+    Interval: "30s"

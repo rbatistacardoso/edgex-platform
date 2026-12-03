@@ -1,0 +1,86 @@
+name: "ASCII-Instrument-Profile"
+manufacturer: "Generic"
+model: "ASCII-TCP-v1"
+description: "EdgeX v4 declarative ASCII request/response profile using regular expressions"
+labels:
+  - "ascii-tcp"
+  - "stream"
+
+deviceResources:
+  - name: "Temperature"
+    description: "Process temperature reading"
+    isHidden: false
+    attributes:
+      readCommand: "MEAS:TEMP?"
+      readRegex: "^TEMP=([+-]?[0-9.]+)$"
+    properties:
+      valueType: "Float32"
+      readWrite: "R"
+      units: "C"
+
+  - name: "Pressure"
+    description: "Chamber pressure reading"
+    isHidden: false
+    attributes:
+      readCommand: "MEAS:PRESS?"
+      readRegex: "^PRESS=([0-9]+)$"
+    properties:
+      valueType: "Int32"
+      readWrite: "R"
+      units: "hPa"
+
+  - name: "Mode"
+    description: "Current operating mode"
+    isHidden: false
+    attributes:
+      readCommand: "MEAS:MODE?"
+      readRegex: "^MODE=(\\S+)$"
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Setpoint"
+    description: "Process temperature setpoint"
+    isHidden: false
+    attributes:
+      readCommand: "MEAS:SP?"
+      readRegex: "^SP=([+-]?[0-9.]+)$"
+      writeTemplate: "SET:SP {value}"
+      writeAckRegex: "^OK$"
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+      units: "C"
+
+  - name: "Relay"
+    description: "Auxiliary relay state"
+    isHidden: false
+    attributes:
+      readCommand: "MEAS:RELAY?"
+      readRegex: "^RELAY=(true|false)$"
+      writeTemplate: "SET:RELAY {value}"
+      writeAckRegex: "^OK$"
+    properties:
+      valueType: "Bool"
+      readWrite: "RW"
+
+deviceCommands:
+  - name: "InstrumentTelemetry"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "Temperature"
+      - deviceResource: "Pressure"
+      - deviceResource: "Mode"
+
+  - name: "SetSetpoint"
+    readWrite: "RW"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "Setpoint"
+
+  - name: "SetRelay"
+    readWrite: "RW"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "Relay"

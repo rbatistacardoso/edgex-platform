@@ -1,0 +1,22 @@
+Writable:
+  LogLevel: INFO
+  Reading:
+    ReadingUnits: true
+
+Service:
+  Host: "localhost"
+  Port: 59903
+  StartupMsg: "device-ascii-stream started"
+
+MessageBus:
+  Optional:
+    ClientId: "device-ascii-stream"
+
+Device:
+  AsyncBufferSize: 1
+  ProfilesDir: ""
+  DevicesDir: ""
+  ProvisionWatchersDir: ""
+  Discovery:
+    Enabled: false
+    Interval: "30s"

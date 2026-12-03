@@ -1,0 +1,55 @@
+deviceList:
+  - name: "Sample-Power-Meter"
+    serviceName: "device-modbus"
+    profileName: "Sample-Power-Meter-Profile"
+    description: "Simulated Modbus TCP power meter"
+    labels:
+      - "modbus-tcp"
+      - "power-meter"
+    protocols:
+      modbus-tcp:
+        Address: "modbus-sim"
+        Port: "5020"
+        UnitID: "1"
+        Timeout: "5"
+        IdleTimeout: "-1"
+    autoEvents:
+      - interval: "3s"
+        onChange: false
+        sourceName: "ElectricalTelemetry"
+
+  - name: "CompactLogix-PLC-01"
+    serviceName: "device-ethernetip"
+    profileName: "CompactLogix-PLC-Profile"
+    description: "Simulated Allen-Bradley CompactLogix controller"
+    labels:
+      - "ethernetip"
+      - "compactlogix"
+    protocols:
+      ethernetip:
+        Host: "ethernetip-sim"
+        Port: "44818"
+        Slot: "0"
+        TimeoutMs: "3000"
+    autoEvents:
+      - interval: "3s"
+        onChange: false
+        sourceName: "PlcTelemetry"
+
+  - name: "ASCII-Instrument-01"
+    serviceName: "device-ascii-stream"
+    profileName: "ASCII-Instrument-Profile"
+    description: "Simulated TCP ASCII request/response instrument"
+    labels:
+      - "ascii-tcp"
+      - "stream"
+    protocols:
+      ascii-tcp:
+        Host: "ascii-sim"
+        Port: "9001"
+        Terminator: "CRLF"
+        TimeoutMs: "2000"
+    autoEvents:
+      - interval: "3s"
+        onChange: false
+        sourceName: "InstrumentTelemetry"

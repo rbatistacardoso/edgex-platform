@@ -1,0 +1,76 @@
+# Development layer on top of stack/compose.yaml (the production topology):
+#   docker compose -f stack/compose.yaml -f dev/compose.override.yaml --env-file dev/dev.env up -d --build
+# Relative paths resolve against stack/ (the first compose file), hence ../
+services:
+  device-ethernetip:
+    build: ../device-services/device-ethernetip
+    depends_on: [ethernetip-sim]
+    restart: unless-stopped
+
+  device-ascii-stream:
+    build: ../device-services/device-ascii-stream
+    depends_on: [ascii-sim]
+    restart: unless-stopped
+
+  device-modbus:
+    depends_on: [modbus-sim]
+    restart: unless-stopped
+
+  edgex-config-sync:
+    build: ../config-sync
+    volumes:
+      - ../dev/devices.yaml:/config/devices.yaml:ro
+      - ../dev/profiles:/profiles:ro
+
+  app-mqtt-export:
+    depends_on: [external-mqtt-broker]
+
+  # ---- dev-only infrastructure ----
+
+  # Official EdgeX web console: http://localhost:4000 (dev only, not part of the production stack)
+  ui:
+    image: edgexfoundry/edgex-ui:4.0.2
+    container_name: edgex-ui-go
+    hostname: edgex-ui-go
+    environment:
+      EDGEX_SECURITY_SECRET_STORE: "false"
+      SERVICE_HOST: edgex-ui-go
+    ports:
+      - "127.0.0.1:4000:4000"
+    read_only: true
+    user: "2002:2001"
+    security_opt:
+      - no-new-privileges:true
+    depends_on: [core-keeper, core-metadata, core-data, core-command]
+    networks: [edgex-network]
+    restart: unless-stopped
+
+  external-mqtt-broker:
+    image: eclipse-mosquitto:2.0.22
+    container_name: external-mqtt-broker
+    hostname: external-mqtt-broker
+    volumes:
+      - ../dev/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    networks: [edgex-network]
+    restart: unless-stopped
+
+  modbus-sim:
+    build: ../simulators/modbus-sim
+    container_name: modbus-sim
+    hostname: modbus-sim
+    networks: [edgex-network]
+    restart: unless-stopped
+
+  ethernetip-sim:
+    build: ../simulators/ethernetip-sim
+    container_name: ethernetip-sim
+    hostname: ethernetip-sim
+    networks: [edgex-network]
+    restart: unless-stopped
+
+  ascii-sim:
+    build: ../simulators/ascii-sim
+    container_name: ascii-sim
+    hostname: ascii-sim
+    networks: [edgex-network]
+    restart: unless-stopped

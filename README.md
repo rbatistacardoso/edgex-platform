@@ -1,26 +1,35 @@
 # edgex-platform
 
-Software and reusable device profile catalog for the EdgeX Foundry v4 fleet.
+The EdgeX edge stack: custom device services, the `edgex-config-sync` reconciler, and the single
+production topology every gateway runs. Released as one version (`stack/manifest.yaml`) and
+deployed by `edgex-fleet-config`. Decisions: [docs/adr/](docs/adr/README.md).
 
 ## Contents
 
-- `device-services/device-ethernetip/` — Custom EdgeX v4 device service for Allen-Bradley CompactLogix PLCs via EtherNet/IP CIP (`gologix`).
-- `device-services/device-ascii-stream/` — Custom EdgeX v4 general ASCII TCP request/response device service driven declaratively by Go regular expressions in device profiles.
-- `config-sync/` — One-shot idempotent `core-metadata` reconciler (`edgex-config-sync`) with all reusable device `profiles/` baked into the image.
-- `simulators/` — Lightweight pure-Go simulators for Modbus TCP (`modbus-sim`), CompactLogix EtherNet/IP (`ethernetip-sim`), and ASCII TCP (`ascii-sim`).
-- `compose.dev.yaml` — Local development stack combining official EdgeX v4 images with local service builds and simulators.
-- `scripts/smoke_test.sh` — End-to-end read, write, and MQTT export verification for all three connectors.
+- `stack/`: **the production stack**. `compose.yaml`, static service `config/`, `manifest.yaml`
+  (version, drivers shipped), `gateway.env.example` (the per-gateway interface).
+- `device-services/device-ethernetip/`: Allen-Bradley CompactLogix via EtherNet/IP CIP (`gologix`).
+- `device-services/device-ascii-stream/`: generic ASCII TCP request/response driver, configured by regexes in profiles.
+- `config-sync/`: one-shot reconciler (`sync`) and offline checker (`validate`) for profiles and devices.
+  No profiles inside: they come from the fleet repository.
+- `dev/`: development layer over `stack/` (builds, simulators, fake plant broker) and test fixtures.
+- `simulators/`: Modbus TCP, EtherNet/IP and ASCII simulators.
 
-## Quick Start
+## Develop
 
-Run all unit tests:
 ```bash
-make test
-```
-
-Start the local EdgeX v4 dev stack and run the end-to-end smoke test:
-```bash
-make up
-make smoke
+make test     # unit tests
+make up       # stack/compose.yaml + dev/compose.override.yaml, built from source
+make smoke    # end-to-end: sync, read/write on 3 drivers, MQTT export
 make down
 ```
+
+## Release
+
+1. Bump `version` in `stack/manifest.yaml` (SemVer of the stack interface and behaviour), merge, tag `vX.Y.Z`.
+2. `make push` builds and pushes every custom image as `X.Y.Z`; `make bundle` writes `dist/edge-stack-X.Y.Z.tar.gz`.
+3. In `edgex-fleet-config`: `python3 tools/import_stack.py <bundle>` and set `stack_version` in `fleet.yml`.
+
+Adding a driver: new compose service with `profiles: [<serviceName>]` and
+`container_name: edgex-<serviceName>`, listed in `manifest.yaml`, with its attribute checks in
+`config-sync/validate.go` (see ADR-002).

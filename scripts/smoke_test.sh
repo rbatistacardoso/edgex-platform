@@ -4,8 +4,6 @@ set -euo pipefail
 export NO_PROXY="127.0.0.1,localhost"
 export no_proxy="127.0.0.1,localhost"
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPOSE_FILE="$ROOT_DIR/compose.dev.yaml"
 METADATA_URL="http://127.0.0.1:59881"
 COMMAND_URL="http://127.0.0.1:59882"
 TOPIC_PREFIX="lab-dev/bench-01/gw-01"
@@ -69,7 +67,7 @@ TOPICS=(
   "${TOPIC_PREFIX}/ASCII-Instrument-Profile/ASCII-Instrument-01"
 )
 for topic in "${TOPICS[@]}"; do
-  MSG="$(docker compose -f "$COMPOSE_FILE" exec -T external-mqtt-broker \
+  MSG="$(docker exec external-mqtt-broker \
     mosquitto_sub -h localhost -t "$topic" -C 1 -W 15)"
   if [[ -z "$MSG" ]]; then
     echo "ERROR: No MQTT message received on topic '$topic' within 15s" >&2

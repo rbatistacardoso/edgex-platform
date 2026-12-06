@@ -24,6 +24,8 @@ services:
     container_name: edgex-mqtt-broker
     hostname: edgex-mqtt-broker
     command: ["/usr/sbin/mosquitto", "-c", "/mosquitto-no-auth.conf"]
+    ports:
+      - "127.0.0.1:1884:1883"
     networks:
       - edgex-network
     restart: unless-stopped
@@ -128,10 +130,15 @@ services:
       - edgex-network
     restart: unless-stopped
 
+  # Local stand-in for the external (cloud/SCADA) broker that app-mqtt-export
+  # publishes to. Only started with the "local-broker" profile (make up).
   external-mqtt-broker:
     image: eclipse-mosquitto:2.0.22
     container_name: external-mqtt-broker
     hostname: external-mqtt-broker
+    profiles: ["local-broker"]
+    ports:
+      - "127.0.0.1:1883:1883"
     volumes:
       - ./dev-config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
     networks:
@@ -254,11 +261,16 @@ services:
     container_name: edgex-app-mqtt-export
     hostname: edgex-app-mqtt-export
     depends_on:
-      - core-common-config-bootstrapper
-      - core-data
-      - external-mqtt-broker
+      core-common-config-bootstrapper:
+        condition: service_started
+      core-data:
+        condition: service_started
+      external-mqtt-broker:
+        condition: service_started
+        required: false
     environment:
       EDGEX_PROFILE: mqtt-export
+      WRITABLE_PIPELINE_FUNCTIONS_MQTTEXPORT_PARAMETERS_BROKERADDRESS: ${MQTT_EXPORT_BROKER:-tcp://external-mqtt-broker:1883}
       EDGEX_SECURITY_SECRET_STORE: "false"
       SERVICE_HOST: edgex-app-mqtt-export
       CLIENTS_CORE_DATA_HOST: edgex-core-data

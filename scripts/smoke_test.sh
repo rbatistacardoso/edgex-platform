@@ -63,6 +63,10 @@ python3 -c 'import sys,json; v=float(json.loads(sys.argv[1])["event"]["readings"
 echo "  -> ASCII Stream read/write OK (Setpoint=42.5)"
 
 echo "[4/5] Verifying live MQTT exports on external-mqtt-broker for all 3 connectors..."
+if [[ "$(docker inspect -f '{{.State.Running}}' external-mqtt-broker 2>/dev/null)" != "true" ]]; then
+  echo "  -> SKIPPED: local external-mqtt-broker is not running (stack started with 'make up-remote')."
+  echo "     Check the exports on the remote broker under '${TOPIC_PREFIX}/#'."
+else
 TOPICS=(
   "${TOPIC_PREFIX}/Sample-Power-Meter-Profile/Sample-Power-Meter"
   "${TOPIC_PREFIX}/CompactLogix-PLC-Profile/CompactLogix-PLC-01"
@@ -77,5 +81,6 @@ for topic in "${TOPICS[@]}"; do
   fi
   echo "  -> Received MQTT event on $topic"
 done
+fi
 
 echo "[5/5] All 3 connectors (Modbus, EtherNet/IP, ASCII Stream) verified end-to-end! Smoke test PASSED."

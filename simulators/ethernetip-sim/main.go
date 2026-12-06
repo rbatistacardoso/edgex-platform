@@ -4,6 +4,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/danomagnum/gologix"
@@ -26,13 +27,18 @@ func main() {
 	_ = provider.TagWrite("Run_Enable", bool(true))
 
 	// Increment Cycle_Count periodically to simulate live PLC activity.
+	// MapTagProvider stores tag names lowercased (CIP tag names are
+	// case-insensitive), so the map key must be lowercased too.
+	cycleKey := strings.ToLower("Cycle_Count")
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
 			provider.Mutex.Lock()
-			if cur, ok := provider.Data["Cycle_Count"].(int32); ok {
-				provider.Data["Cycle_Count"] = cur + 1
+			if cur, ok := provider.Data[cycleKey].(int32); ok {
+				provider.Data[cycleKey] = cur + 1
+			} else {
+				log.Printf("Cycle_Count not found as int32 in tag map (key %q)", cycleKey)
 			}
 			provider.Mutex.Unlock()
 		}

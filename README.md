@@ -24,3 +24,20 @@ make up
 make smoke
 make down
 ```
+
+## MQTT brokers
+
+| Broker | Role | Host address |
+|---|---|---|
+| `external-mqtt-broker` | Local stand-in for the external broker that `app-mqtt-export` publishes to (`lab-dev/bench-01/gw-01/{profile}/{device}`) | `localhost:1883` |
+| `mqtt-broker` | EdgeX internal message bus (`edgex/...`), for debugging | `localhost:1884` |
+
+Both allow anonymous connections without TLS and are bound to `127.0.0.1` only.
+
+`make up` starts the local external broker (compose profile `local-broker`). To export to a real broker instead, without starting the local one:
+
+```bash
+make up-remote MQTT_EXPORT_BROKER=tcp://broker.example.com:1883
+```
+
+The address is resolved from inside the `app-mqtt-export` container, so `localhost` does not point at your machine. In this mode `make smoke` skips the MQTT export check. Run `make down` before switching between the two modes so the export address is not reused from the previous run.

@@ -24,7 +24,7 @@ This file is the technical reference. For a plain-language explanation in Portug
 | `writeTemplate` | write, required | Command to send. `{value}` is replaced by the value, or use a Go template such as `SET {{printf "%.2e" .}}` |
 | `writeAckRegex` | write, optional | The instrument's reply must match it, otherwise the write is reported as failed |
 
-Example from [mks-937a.yaml](../../config-sync/profiles/mks-937a.yaml): `Channel1Pressure` sends `P1`, the gauge answers `1.20E-05`, and `^\s*(\S+)\s*$` keeps that text as the value.
+Example from [mks-937a.yaml](../../dev/profiles/mks-937a.yaml): `Channel1Pressure` sends `P1`, the gauge answers `1.20E-05`, and `^\s*(\S+)\s*$` keeps that text as the value.
 
 ## Value or status: use String
 

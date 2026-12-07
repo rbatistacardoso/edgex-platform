@@ -11,6 +11,6 @@ FROM alpine:3.21
 RUN apk add --no-cache ca-certificates
 WORKDIR /
 COPY --from=builder /out/edgex-config-sync /edgex-config-sync
-COPY profiles /profiles
+VOLUME ["/profiles", "/config"]
 
 ENTRYPOINT ["/edgex-config-sync"]

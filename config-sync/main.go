@@ -9,6 +9,7 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -77,6 +78,20 @@ type multiDeviceResponse struct {
 	} `json:"devices"`
 }
 
+const usage = `usage: edgex-config-sync [sync|validate]
+
+  sync      (default) validate, then reconcile profiles and devices into core-metadata
+  validate  offline check of PROFILES_DIR and DEVICES_FILE; never contacts EdgeX
+
+environment:
+  PROFILES_DIR          profile catalog, searched recursively (default /profiles)
+  DEVICES_FILE          devices.yaml of this gateway (default /config/devices.yaml)
+  CORE_METADATA_URL     sync only (default http://edgex-core-metadata:59881)
+  WAIT_TIMEOUT_SECONDS  sync only (default 120)
+  ALLOWED_SERVICES      optional comma list of serviceName values the stack ships
+  OT_NETWORKS           optional comma list of CIDRs device IPs must fall inside
+`
+
 func main() {
 	cfg := Config{
 		CoreMetadataURL: strings.TrimRight(envOrDefault("CORE_METADATA_URL", "http://edgex-core-metadata:59881"), "/"),
@@ -84,30 +99,92 @@ func main() {
 		DevicesFile:     envOrDefault("DEVICES_FILE", "/config/devices.yaml"),
 		WaitTimeout:     time.Duration(envIntOrDefault("WAIT_TIMEOUT_SECONDS", 120)) * time.Second,
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.WaitTimeout)
-	defer cancel()
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	if err := runSync(ctx, client, cfg); err != nil {
-		log.Fatalf("edgex-config-sync failed: %v", err)
+	opts, err := validateOptionsFromEnv()
+	if err != nil {
+		log.Fatalf("edgex-config-sync: %v", err)
 	}
-	log.Println("edgex-config-sync completed successfully.")
+
+	mode := "sync"
+	if len(os.Args) > 1 {
+		mode = os.Args[1]
+	}
+	switch mode {
+	case "validate":
+		if _, _, err := loadAndValidate(cfg, opts); err != nil {
+			log.Fatalf("validation failed: %v", err)
+		}
+		log.Println("edgex-config-sync validate: OK")
+	case "sync":
+		ctx, cancel := context.WithTimeout(context.Background(), cfg.WaitTimeout)
+		defer cancel()
+		client := &http.Client{Timeout: 15 * time.Second}
+		if err := runSync(ctx, client, cfg, opts); err != nil {
+			log.Fatalf("edgex-config-sync failed: %v", err)
+		}
+		log.Println("edgex-config-sync completed successfully.")
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
 }
 
-func runSync(ctx context.Context, client *http.Client, cfg Config) error {
+func validateOptionsFromEnv() (ValidateOptions, error) {
+	var opts ValidateOptions
+	for _, s := range splitList(os.Getenv("ALLOWED_SERVICES")) {
+		opts.AllowedServices = append(opts.AllowedServices, s)
+	}
+	for _, c := range splitList(os.Getenv("OT_NETWORKS")) {
+		p, err := netip.ParsePrefix(c)
+		if err != nil {
+			return opts, fmt.Errorf("OT_NETWORKS: %w", err)
+		}
+		opts.OTNetworks = append(opts.OTNetworks, p)
+	}
+	return opts, nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// loadAndValidate reads the catalog and devices file and checks them offline.
+func loadAndValidate(cfg Config, opts ValidateOptions) (Catalog, DevicesFile, error) {
+	cat, err := loadCatalog(cfg.ProfilesDir)
+	if err != nil {
+		return nil, DevicesFile{}, err
+	}
+	spec, err := loadDevicesFile(cfg.DevicesFile)
+	if err != nil {
+		return nil, DevicesFile{}, fmt.Errorf("load devices file %q: %w", cfg.DevicesFile, err)
+	}
+	if err := validate(cat, spec.DeviceList, opts); err != nil {
+		return nil, DevicesFile{}, err
+	}
+	return cat, spec, nil
+}
+
+func runSync(ctx context.Context, client *http.Client, cfg Config, opts ValidateOptions) error {
+	// Validate before touching core-metadata: a bad commit must change nothing on the gateway.
+	cat, spec, err := loadAndValidate(cfg, opts)
+	if err != nil {
+		return fmt.Errorf("validation: %w", err)
+	}
+
 	log.Printf("Waiting for core-metadata at %s...", cfg.CoreMetadataURL)
 	if err := waitUntilReady(ctx, client, cfg.CoreMetadataURL+"/api/v3/ping"); err != nil {
 		return fmt.Errorf("core-metadata readiness: %w", err)
 	}
 
-	if err := syncProfiles(ctx, client, cfg.CoreMetadataURL, cfg.ProfilesDir); err != nil {
+	// Only profiles this gateway uses are uploaded: a catalog edit reaches a gateway
+	// only when that gateway references the profile.
+	if err := syncProfiles(ctx, client, cfg.CoreMetadataURL, cat, referencedProfiles(spec.DeviceList)); err != nil {
 		return fmt.Errorf("profile sync: %w", err)
-	}
-
-	spec, err := loadDevicesFile(cfg.DevicesFile)
-	if err != nil {
-		return fmt.Errorf("load devices file %q: %w", cfg.DevicesFile, err)
 	}
 
 	services := uniqueServices(spec.DeviceList)
@@ -125,25 +202,14 @@ func runSync(ctx context.Context, client *http.Client, cfg Config) error {
 	return nil
 }
 
-func syncProfiles(ctx context.Context, client *http.Client, baseURL, profilesDir string) error {
-	entries, err := os.ReadDir(profilesDir)
-	if err != nil {
-		return fmt.Errorf("read profiles dir %q: %w", profilesDir, err)
-	}
-	var files []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		ext := strings.ToLower(filepath.Ext(e.Name()))
-		if ext == ".yaml" || ext == ".yml" {
-			files = append(files, filepath.Join(profilesDir, e.Name()))
-		}
-	}
-	sort.Strings(files)
-
+func syncProfiles(ctx context.Context, client *http.Client, baseURL string, cat Catalog, names []string) error {
 	uploadURL := baseURL + "/api/v3/deviceprofile/uploadfile"
-	for _, path := range files {
+	for _, name := range names {
+		prof, ok := cat[name]
+		if !ok {
+			return fmt.Errorf("profile %q not found in catalog", name)
+		}
+		path := prof.path
 		status, body, err := uploadProfileMultipart(ctx, client, http.MethodPost, uploadURL, path)
 		if err != nil {
 			return fmt.Errorf("POST profile %s: %w", path, err)

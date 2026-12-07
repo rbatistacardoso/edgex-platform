@@ -34,11 +34,11 @@ Alguns cuidados que valem para todos:
 
 ## O catálogo deste repositório
 
-A pasta `config-sync/profiles/` guarda dois tipos de profile:
+A pasta `dev/profiles/` guarda dois tipos de profile:
 
 ```mermaid
 flowchart TD
-    C["config-sync/profiles/"] --> OEM["Catálogo de instrumentos (OEM): MKS 937A, instrumento ASCII genérico, medidor de energia Modbus"]
+    C["dev/profiles/"] --> OEM["Catálogo de instrumentos (OEM): MKS 937A, instrumento ASCII genérico, medidor de energia Modbus"]
     C --> SIMP["Profiles dos simuladores: CLP de teste, tag única de teste"]
     OEM -. "ponto de partida" .-> FL["edgex-fleet-config: profiles de produção"]
     SIMP --> DEV["Ambiente de desenvolvimento e teste de ponta a ponta"]
@@ -53,6 +53,6 @@ flowchart TD
 1. Junte o material de referência: manual de comunicação do fabricante e, se existir, o IOC EPICS que já conversava com o instrumento. Ele mostra quais comandos eram usados e como as respostas eram lidas. Guarde em `docs/instruments/<instrumento>/` (manuais em PDF ficam só na sua máquina, fora do git).
 2. Escreva um valor para cada medida ou ajuste que interessa, com os atributos do programa certo.
 3. Teste contra o instrumento real, ou contra um simulador, no ambiente de desenvolvimento.
-4. Coloque no catálogo (`config-sync/profiles/`) se servir para outras pessoas, e no `edgex-fleet-config` para produção.
+4. Coloque no catálogo (`dev/profiles/`) se servir para outras pessoas, e no `edgex-fleet-config` para produção.
 
 O exemplo completo de como isso foi feito para o MKS 937A está em [instruments/mks-937a](instruments/mks-937a/README.md).

@@ -25,7 +25,7 @@ flowchart LR
     DS --> BUS --> MQ --> EXT
 ```
 
-Os equipamentos de teste estão em `dev-config/devices.yaml`, e os profiles deles em `config-sync/profiles/`.
+Os equipamentos de teste estão em `dev-config/devices.yaml`, e os profiles deles em `dev/profiles/`.
 
 ## Os comandos
 

@@ -1,9 +1,12 @@
+# Static part of the app-mqtt-export configuration shipped with the stack.
+# Per-gateway values (broker, topic root, client id, store-and-forward policy) are
+# injected by environment overrides in compose.yaml; the placeholders below are never used.
 Writable:
   LogLevel: "INFO"
   StoreAndForward:
     Enabled: true
-    RetryInterval: "30s"
-    MaxRetryCount: 100
+    RetryInterval: "set-by-env"
+    MaxRetryCount: 0
   Pipeline:
     ExecutionOrder: "Transform, MQTTExport"
     Functions:
@@ -12,11 +15,11 @@ Writable:
           Type: "json"
       MQTTExport:
         Parameters:
-          BrokerAddress: "tcp://external-mqtt-broker:1883"
-          Topic: "lab-dev/bench-01/gw-01/{profilename}/{devicename}"
+          BrokerAddress: "set-by-env"
+          Topic: "set-by-env"
           SecretName: ""
-          ClientId: "edgex-lab-dev-bench-01-gw-01"
-          QOS: "0"
+          ClientId: "set-by-env"
+          QOS: "1"
           AutoReconnect: "true"
           MaxReconnectInterval: ""
           KeepAlive: ""

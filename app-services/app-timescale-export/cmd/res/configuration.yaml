@@ -1,0 +1,43 @@
+# Default configuration baked into the image. In the fleet, edgex-fleet-config/app-timescale-export.yaml
+# is mounted over this file; every value below can be changed there without touching code.
+Writable:
+  LogLevel: "INFO"
+  # Built-in EdgeX store-and-forward: a failed write is kept in the EdgeX database and retried.
+  # MaxRetryCount 0 = retry forever (until the database is back); N = drop an item after N failed retries.
+  StoreAndForward:
+    Enabled: true
+    RetryInterval: "30s"
+    MaxRetryCount: 0
+  InsecureSecrets:
+    timescale:
+      SecretName: "timescale"
+      SecretData:
+        username: ""
+        password: ""
+
+TimescaleExport:
+  Host: "timescale.example.local"
+  Port: "5432"
+  Database: "telemetry"
+  SSLMode: "require"
+  SecretName: "timescale"
+  ConnectTimeout: "5s"
+  # One INSERT per reading. $1..$N are filled, in order, by the fields in Columns.
+  # Fields: time, plant, area, ipc, device, profile, source, resource, value_type,
+  #         value_text, value_number, value_bool, units, event_id, reading_id, tags
+  InsertSQL: >-
+    INSERT INTO edgex_readings
+    (time, plant, area, ipc, device, profile, resource, value_type, value_number, value_bool, value_text, units)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  Columns: "time, plant, area, ipc, device, profile, resource, value_type, value_number, value_bool, value_text, units"
+  DeviceNames: ""
+  ResourceNames: ""
+
+Service:
+  Host: "localhost"
+  Port: 59741
+  StartupMsg: "app-timescale-export has started"
+
+MessageBus:
+  Optional:
+    ClientId: "app-timescale-export"

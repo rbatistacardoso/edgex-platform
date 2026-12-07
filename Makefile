@@ -10,6 +10,7 @@ test:
 	cd device-services/device-ethernetip && go test -v ./...
 	cd device-services/device-ascii-stream && go test -race -v ./...
 	cd config-sync && go test -v ./...
+	cd app-services/app-timescale-export && go test -v ./...
 	cd simulators/modbus-sim && go test -v ./...
 
 # Full stack, exporting to the local stand-in broker (external-mqtt-broker on localhost:1883).
@@ -32,7 +33,7 @@ smoke:
 logs:
 	$(COMPOSE) logs -f edgex-config-sync device-modbus device-ethernetip device-ascii-stream app-mqtt-export
 
-# Publish the three fleet images under one new version, from a clean, committed tree.
+# Publish the fleet images under one new version, from a clean, committed tree.
 # A published tag is never rebuilt: gateways only pull tags they do not have yet.
 #   make release VERSION=1.1.0
 release:
@@ -42,8 +43,10 @@ release:
 	docker build -t $(REGISTRY)/device-ethernetip:$(VERSION) device-services/device-ethernetip
 	docker build -t $(REGISTRY)/device-ascii-stream:$(VERSION) device-services/device-ascii-stream
 	docker build -t $(REGISTRY)/edgex-config-sync:$(VERSION) config-sync
+	docker build -t $(REGISTRY)/app-timescale-export:$(VERSION) app-services/app-timescale-export
 	docker push $(REGISTRY)/device-ethernetip:$(VERSION)
 	docker push $(REGISTRY)/device-ascii-stream:$(VERSION)
 	docker push $(REGISTRY)/edgex-config-sync:$(VERSION)
+	docker push $(REGISTRY)/app-timescale-export:$(VERSION)
 	git tag -a v$(VERSION) -m "Release $(VERSION)"
 	@echo "Released $(VERSION). Push the tag (git push origin v$(VERSION)) and bump the image tags in edgex-fleet-config/compose.yaml."

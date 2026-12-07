@@ -6,6 +6,7 @@ Software for the EdgeX Foundry v4 fleet (custom device services, `edgex-config-s
 
 - `device-services/device-ethernetip/` — Custom EdgeX v4 device service for Allen-Bradley CompactLogix PLCs via EtherNet/IP CIP (`gologix`).
 - `device-services/device-ascii-stream/` — Custom EdgeX v4 general ASCII TCP request/response device service driven declaratively by Go regular expressions in device profiles. See its [README](device-services/device-ascii-stream/README.md) for configuration and how reads, writes and reconnection work.
+- `app-services/app-timescale-export/` — Custom EdgeX v4 application service that writes readings to PostgreSQL/TimescaleDB with a configurable INSERT and store-and-forward. See its [README](app-services/app-timescale-export/README.md).
 - `config-sync/` — One-shot idempotent `core-metadata` reconciler (`edgex-config-sync`). Its `profiles/` folder is baked into the image and used by the dev stack (see [Device profiles](#device-profiles)).
 - `simulators/` — Lightweight pure-Go simulators for Modbus TCP (`modbus-sim`), CompactLogix EtherNet/IP (`ethernetip-sim`), and ASCII TCP (`ascii-sim`).
 - `compose.dev.yaml` — Local development stack combining official EdgeX v4 images with local service builds and simulators.
@@ -61,4 +62,4 @@ The fleet pins exact image tags, and a published tag is never rebuilt: a gateway
 make release VERSION=1.1.0
 ```
 
-This builds and pushes `device-ethernetip`, `device-ascii-stream` and `edgex-config-sync` with that version to `REGISTRY` (default `registry.local/edgex`) and creates the git tag `v1.1.0`. Then push the tag and bump the tags in `edgex-fleet-config/compose.yaml`.
+This builds and pushes `device-ethernetip`, `device-ascii-stream`, `edgex-config-sync` and `app-timescale-export` with that version to `REGISTRY` (default `registry.local/edgex`) and creates the git tag `v1.1.0`. Then push the tag and bump the tags in `edgex-fleet-config/compose.yaml`.

@@ -49,7 +49,7 @@ The address is resolved from inside the `app-mqtt-export` container, so `localho
 
 `config-sync/profiles/` holds two kinds of profiles:
 
-- **OEM catalog** (e.g. `mks-937a.yaml`, `ascii-instrument.yaml`, `sample-power-meter.yaml`): profiles for known instruments, offered as templates for anyone using these device services. Nobody is required to use them.
+- **OEM catalog** (e.g. `mks-937a.yaml`, `rs-sml01.yaml`, `agilent-33521a.yaml`, `ascii-instrument.yaml`, `sample-power-meter.yaml`): profiles for known instruments, offered as templates for anyone using these device services. Nobody is required to use them.
 - **Simulator profiles** (`compactlogix-plc.yaml`, `eip-mytest.yaml`): match the tags of `ethernetip-sim` for the dev stack and the smoke test.
 
 Production does not use these files. The profiles that create devices in production live in `edgex-fleet-config` (copied from this catalog when useful, and free to diverge from it); PLC profiles, which belong to one device only, exist only there.

@@ -1,0 +1,668 @@
+# Keysight (Agilent) 33521A function / arbitrary waveform generator, 1 channel, SCPI over LAN (raw socket).
+# Same commands as the EPICS IOC agilent33521a-epics-ioc (agilent33521a.proto / agilent33521a.db), one
+# resource per IOC record, with the IOC's PV names. Not the instrument's full command set.
+#
+# Device protocol configuration expected in devices.yaml (the IOC used LF, 1 s timeout;
+# the 33500 SCPI socket port is 5025):
+#   protocols:
+#     ascii-tcp:
+#       Host: "<instrument-ip>"
+#       Port: "5025"
+#       Terminator: "LF"
+#       TimeoutMs: "1000"
+#
+# Writes: SCPI set commands send no reply, but device-ascii-stream always waits for one reply line.
+# Every write therefore ends with ";*OPC?", which makes the instrument answer "1" once the command has
+# finished, checked by writeAckRegex. Raise TimeoutMs if ArbitraryLoadWfmData-Cmd sends long waveforms.
+#
+# Writes that take text are guarded inside writeTemplate, so a value cannot chain a second SCPI command:
+# enums accept only the IOC's choices, file names refuse quotes and control characters (backslash paths are fine), waveform data
+# refuses ";". A refused value fails the write before anything is sent.
+# Minimum/maximum are the IOC's DRVL/DRVH. Units are the IOC's EGU (PRBSBitRate-SP fixed to bps).
+#
+# Differences from the IOC, on purpose:
+# - Enum resources carry the SCPI short form (SIN, LIN, PN7...) instead of the IOC's display names.
+# - ClearMemory-Cmd only acts on true; false is refused instead of clearing volatile memory.
+# - The IOC's autosave records (Save-Cmd, SaveTrg) are not instrument commands and are left out.
+name: "Agilent-33521A-Profile"
+manufacturer: "Keysight (Agilent)"
+model: "33521A"
+description: "Keysight 33521A waveform generator, commands of the EPICS IOC agilent33521a-epics-ioc (SCPI, LF)"
+labels:
+  - "ascii-tcp"
+  - "signal-generator"
+  - "agilent-33521a"
+
+deviceResources:
+  - name: "IDN-Cte"
+    description: "Device identification (*IDN?)"
+    isHidden: false
+    attributes:
+      readCommand: "*IDN?"
+      readRegex: '^\s*(.*?)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ChanOut-Sel"
+    description: "Channel 1 output on/off (OUTPut1 ON|OFF)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'OUTPut1 {{if .}}ON{{else}}OFF{{end}};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "ChanOut-Sts"
+    description: "Channel 1 output state (OUTPut1?)"
+    isHidden: false
+    attributes:
+      readCommand: "OUTPut1?"
+      readRegex: '^\s*([01])\s*$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+  - name: "WfmFunction-Sel"
+    description: "Waveform function: SIN, SQU, TRI, RAMP, PULS, PRBS, NOIS, ARB or DC (SOURce1:FUNCtion)"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if eq . "SIN" "SQU" "TRI" "RAMP" "PULS" "PRBS" "NOIS" "ARB" "DC"}}SOURce1:FUNCtion {{.}};*OPC?{{else}}{{slice "allowed: SIN SQU TRI RAMP PULS PRBS NOIS ARB DC" 99}}{{end}}'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "WfmFunction-Sts"
+    description: "Waveform function (SOURce1:FUNCtion?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion?"
+      readRegex: '^\s*(SIN|SQU|TRI|RAMP|PULS|PRBS|NOIS|ARB|DC)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "SweepState-Sel"
+    description: "Frequency sweep on/off (SOURce1:SWEep:STATe ON|OFF)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:SWEep:STATe {{if .}}ON{{else}}OFF{{end}};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "SweepState-Sts"
+    description: "Frequency sweep state (SOURce1:SWEep:STATe?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:SWEep:STATe?"
+      readRegex: '^\s*([01])\s*$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+  - name: "SweepSpacing-Sel"
+    description: "Sweep spacing: LIN or LOG (SOURce1:SWEep:SPACing)"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if eq . "LIN" "LOG"}}SOURce1:SWEep:SPACing {{.}};*OPC?{{else}}{{slice "allowed: LIN LOG" 99}}{{end}}'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "SweepSpacing-Sts"
+    description: "Sweep spacing (SOURce1:SWEep:SPACing?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:SWEep:SPACing?"
+      readRegex: '^\s*(LIN|LOG)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "PRBSSeqType-Sel"
+    description: "PRBS sequence: PN7, PN9, PN11, PN15, PN20 or PN23 (SOURce1:FUNCtion:PRBS:DATA)"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if eq . "PN7" "PN9" "PN11" "PN15" "PN20" "PN23"}}SOURce1:FUNCtion:PRBS:DATA {{.}};*OPC?{{else}}{{slice "allowed: PN7 PN9 PN11 PN15 PN20 PN23" 99}}{{end}}'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "PRBSSeqType-Sts"
+    description: "PRBS sequence (SOURce1:FUNCtion:PRBS:DATA?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:PRBS:DATA?"
+      readRegex: '^\s*(PN\d+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ArbitraryWfmFile-SP"
+    description: "Select a loaded arbitrary waveform by name (SOURce1:FUNCtion:ARBitrary \"name\")"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{$s := .}}{{range $i := len $s}}{{$c := index $s $i}}{{if or (lt $c 32) (eq $c 34 127)}}{{slice "quotes and control characters are not allowed" 99}}{{end}}{{end}}SOURce1:FUNCtion:ARBitrary "{{$s}}";*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "ArbitraryWfmFile-RB"
+    description: "Selected arbitrary waveform (SOURce1:FUNCtion:ARBitrary?), without the quotes"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:ARBitrary?"
+      readRegex: '^\s*"(.*)"\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ArbitraryLoadWfmFile-Cmd"
+    description: "Load an arbitrary waveform file into channel 1 memory (MMEMory:LOAD:DATA1 \"file\")"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{$s := .}}{{range $i := len $s}}{{$c := index $s $i}}{{if or (lt $c 32) (eq $c 34 127)}}{{slice "quotes and control characters are not allowed" 99}}{{end}}{{end}}MMEMory:LOAD:DATA1 "{{$s}}";*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "ArbitraryStoreWfmFile-Cmd"
+    description: "Store channel 1 arbitrary waveform to a file (MMEMory:STOR:DATA1 \"file\")"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{$s := .}}{{range $i := len $s}}{{$c := index $s $i}}{{if or (lt $c 32) (eq $c 34 127)}}{{slice "quotes and control characters are not allowed" 99}}{{end}}{{end}}MMEMory:STOR:DATA1 "{{$s}}";*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "ArbitraryLoadWfmData-Cmd"
+    description: "Send arbitrary waveform data, comma separated, name first: \"myArb,0.1,0.5,-1\" (SOURce1:DATA:ARBitrary)"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{$s := .}}{{range $i := len $s}}{{if eq (index $s $i) 59}}{{slice "\";\" is not allowed" 99}}{{end}}{{end}}SOURce1:DATA:ARBitrary {{$s}};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "ClearMemory-Cmd"
+    description: "Clear the arbitrary waveforms in volatile memory (DATA:VOLatile:CLEar). Write true"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}DATA:VOLatile:CLEar;*OPC?{{else}}{{slice "write true to clear" 99}}{{end}}'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "Freq-SP"
+    description: "Frequency setpoint (SOURce1:FREQuency)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FREQuency {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "Hz"
+      minimum: 0.000001
+      maximum: 30000000
+
+  - name: "Freq-RB"
+    description: "Frequency readback (SOURce1:FREQuency?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FREQuency?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "Hz"
+
+  - name: "FreqStart-SP"
+    description: "Sweep start frequency setpoint (SOURce1:FREQuency:STARt)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FREQuency:STARt {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "Hz"
+      minimum: 0.000001
+      maximum: 30000000
+
+  - name: "FreqStart-RB"
+    description: "Sweep start frequency readback (SOURce1:FREQuency:STARt?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FREQuency:STARt?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "Hz"
+
+  - name: "FreqStop-SP"
+    description: "Sweep stop frequency setpoint (SOURce1:FREQuency:STOP)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FREQuency:STOP {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "Hz"
+      minimum: 0.000001
+      maximum: 30000000
+
+  - name: "FreqStop-RB"
+    description: "Sweep stop frequency readback (SOURce1:FREQuency:STOP?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FREQuency:STOP?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "Hz"
+
+  - name: "SweepTime-SP"
+    description: "Sweep time setpoint (SOURce1:SWEep:TIME)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:SWEep:TIME {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "s"
+      minimum: 0.001
+      maximum: 250000
+
+  - name: "SweepTime-RB"
+    description: "Sweep time readback (SOURce1:SWEep:TIME?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:SWEep:TIME?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "s"
+
+  - name: "SweepHTime-SP"
+    description: "Sweep hold time setpoint (SOURce1:SWEep:HTIMe)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:SWEep:HTIMe {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "s"
+      minimum: 0.001
+      maximum: 3600
+
+  - name: "SweepHTime-RB"
+    description: "Sweep hold time readback (SOURce1:SWEep:HTIMe?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:SWEep:HTIMe?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "s"
+
+  - name: "SweepRTime-SP"
+    description: "Sweep return time setpoint (SOURce1:SWEep:RTIMe)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:SWEep:RTIMe {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "s"
+      minimum: 0.001
+      maximum: 3600
+
+  - name: "SweepRTime-RB"
+    description: "Sweep return time readback (SOURce1:SWEep:RTIMe?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:SWEep:RTIMe?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "s"
+
+  - name: "Ampl-SP"
+    description: "Amplitude (high-Z range; 50 ohm is -5 to 5) setpoint (SOURce1:VOLT)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:VOLT {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "V"
+      minimum: -10
+      maximum: 10
+
+  - name: "Ampl-RB"
+    description: "Amplitude (high-Z range; 50 ohm is -5 to 5) readback (SOURce1:VOLT?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:VOLT?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "V"
+
+  - name: "Offset-SP"
+    description: "DC offset (high-Z range; 50 ohm is -5 to 5) setpoint (SOURce1:VOLT:OFFSet)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:VOLT:OFFSet {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "V"
+      minimum: -10
+      maximum: 10
+
+  - name: "Offset-RB"
+    description: "DC offset (high-Z range; 50 ohm is -5 to 5) readback (SOURce1:VOLT:OFFSet?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:VOLT:OFFSet?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "V"
+
+  - name: "Phs-SP"
+    description: "Phase setpoint (SOURce1:PHASe)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:PHASe {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "degrees"
+      minimum: -360
+      maximum: 360
+
+  - name: "Phs-RB"
+    description: "Phase readback (SOURce1:PHASe?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:PHASe?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "degrees"
+
+  - name: "SquareDutyCycle-SP"
+    description: "Square duty cycle (instrument narrows it at high frequency) setpoint (SOURce1:FUNCtion:SQUare:DCYCle)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:SQUare:DCYCle {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "%"
+      minimum: 0.01
+      maximum: 99.99
+
+  - name: "SquareDutyCycle-RB"
+    description: "Square duty cycle (instrument narrows it at high frequency) readback (SOURce1:FUNCtion:SQUare:DCYCle?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:SQUare:DCYCle?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "%"
+
+  - name: "RmpSymmetry-SP"
+    description: "Ramp symmetry setpoint (SOURce1:FUNCtion:RAMP:SYMMetry)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:RAMP:SYMMetry {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "%"
+      minimum: 0
+      maximum: 100
+
+  - name: "RmpSymmetry-RB"
+    description: "Ramp symmetry readback (SOURce1:FUNCtion:RAMP:SYMMetry?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:RAMP:SYMMetry?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "%"
+
+  - name: "PulseWidth-SP"
+    description: "Pulse width (instrument limit depends on period) setpoint (SOURce1:FUNCtion:PULSe:WIDTh)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:PULSe:WIDTh {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "s"
+      minimum: 0.000000016
+      maximum: 1000000
+
+  - name: "PulseWidth-RB"
+    description: "Pulse width (instrument limit depends on period) readback (SOURce1:FUNCtion:PULSe:WIDTh?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:PULSe:WIDTh?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "s"
+
+  - name: "PulseLeadingEdge-SP"
+    description: "Pulse leading edge time setpoint (SOURce1:FUNCtion:PULSe:TRANsition:LEADing)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:PULSe:TRANsition:LEADing {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "s"
+      minimum: 0.0000000084
+      maximum: 0.000001
+
+  - name: "PulseLeadingEdge-RB"
+    description: "Pulse leading edge time readback (SOURce1:FUNCtion:PULSe:TRANsition:LEADing?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:PULSe:TRANsition:LEADing?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "s"
+
+  - name: "PulseTrailingEdge-SP"
+    description: "Pulse trailing edge time setpoint (SOURce1:FUNCtion:PULSe:TRANsition:TRAiling)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:PULSe:TRANsition:TRAiling {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "s"
+      minimum: 0.0000000084
+      maximum: 0.000001
+
+  - name: "PulseTrailingEdge-RB"
+    description: "Pulse trailing edge time readback (SOURce1:FUNCtion:PULSe:TRANsition:TRAiling?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:PULSe:TRANsition:TRAiling?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "s"
+
+  - name: "PRBSBitRate-SP"
+    description: "PRBS bit rate setpoint (SOURce1:FUNCtion:PRBS:BRATe)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:PRBS:BRATe {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "bps"
+      minimum: 0.001
+      maximum: 50000000
+
+  - name: "PRBSBitRate-RB"
+    description: "PRBS bit rate readback (SOURce1:FUNCtion:PRBS:BRATe?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:PRBS:BRATe?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "bps"
+
+  - name: "PRBSEdgeTime-SP"
+    description: "PRBS edge time setpoint (SOURce1:FUNCtion:PRBS:TRANsition)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:PRBS:TRANsition {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "s"
+      minimum: 0.0000000084
+      maximum: 0.000001
+
+  - name: "PRBSEdgeTime-RB"
+    description: "PRBS edge time readback (SOURce1:FUNCtion:PRBS:TRANsition?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:PRBS:TRANsition?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "s"
+
+  - name: "NoiseBw-SP"
+    description: "Noise bandwidth setpoint (SOURce1:FUNCtion:NOISe:BANDwidth)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:NOISe:BANDwidth {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "Hz"
+      minimum: 0.001
+      maximum: 30000000
+
+  - name: "NoiseBw-RB"
+    description: "Noise bandwidth readback (SOURce1:FUNCtion:NOISe:BANDwidth?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:NOISe:BANDwidth?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "Hz"
+
+  - name: "ArbitrarySplRate-SP"
+    description: "Arbitrary waveform sample rate setpoint (SOURce1:FUNCtion:ARBitrary:SRATe)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'SOURce1:FUNCtion:ARBitrary:SRATe {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "Sa/s"
+      minimum: 0.000001
+      maximum: 250000000
+
+  - name: "ArbitrarySplRate-RB"
+    description: "Arbitrary waveform sample rate readback (SOURce1:FUNCtion:ARBitrary:SRATe?)"
+    isHidden: false
+    attributes:
+      readCommand: "SOURce1:FUNCtion:ARBitrary:SRATe?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "Sa/s"
+
+deviceCommands:
+  # Every readback in one request; read-only, so it can be an autoEvent source.
+  - name: "AllReadbacks"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "ChanOut-Sts"
+      - deviceResource: "WfmFunction-Sts"
+      - deviceResource: "SweepState-Sts"
+      - deviceResource: "SweepSpacing-Sts"
+      - deviceResource: "PRBSSeqType-Sts"
+      - deviceResource: "ArbitraryWfmFile-RB"
+      - deviceResource: "Freq-RB"
+      - deviceResource: "FreqStart-RB"
+      - deviceResource: "FreqStop-RB"
+      - deviceResource: "SweepTime-RB"
+      - deviceResource: "SweepHTime-RB"
+      - deviceResource: "SweepRTime-RB"
+      - deviceResource: "Ampl-RB"
+      - deviceResource: "Offset-RB"
+      - deviceResource: "Phs-RB"
+      - deviceResource: "SquareDutyCycle-RB"
+      - deviceResource: "RmpSymmetry-RB"
+      - deviceResource: "PulseWidth-RB"
+      - deviceResource: "PulseLeadingEdge-RB"
+      - deviceResource: "PulseTrailingEdge-RB"
+      - deviceResource: "PRBSBitRate-RB"
+      - deviceResource: "PRBSEdgeTime-RB"
+      - deviceResource: "NoiseBw-RB"
+      - deviceResource: "ArbitrarySplRate-RB"

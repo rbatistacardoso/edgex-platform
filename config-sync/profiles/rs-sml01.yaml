@@ -1,0 +1,194 @@
+# Rohde & Schwarz SML01 signal generator (9 kHz to 1.1 GHz), SCPI over an RS-232 <-> Ethernet converter.
+# Same commands as the EPICS IOC sml01-epics-ioc (sml01.proto / sml01.db), one resource per IOC record,
+# with the IOC's PV names. Not the instrument's full command set.
+#
+# Device protocol configuration expected in devices.yaml (the IOC used CR LF, 2 s timeout;
+# converter serial side: 9600 baud, 8N1):
+#   protocols:
+#     ascii-tcp:
+#       Host: "<converter-ip>"
+#       Port: "<tcp-port>"
+#       Terminator: "CRLF"
+#       TimeoutMs: "2000"
+#
+# Writes: SCPI set commands send no reply, but device-ascii-stream always waits for one reply line.
+# Every write therefore ends with ";*OPC?", which makes the instrument answer "1" once the command has
+# finished (the synchronization the SML manual itself shows), checked by writeAckRegex.
+#
+# Differences from the IOC, on purpose:
+# - The IOC's "@init" (":AM:STAT OFF" and ":POW:ALC:STAT OFF" when the IOC starts) is not reproduced:
+#   EdgeX never writes to the instrument on its own.
+# - Reset-Cmd only acts on true; false is refused instead of resetting the instrument.
+# Kept as the IOC has it (see docs/instruments/rs-sml01/README.md):
+# - OutputEnbl-Sel/-Sts switch the automatic level control (:POW:ALC:STAT), not the RF output (:OUTP:STAT).
+# - Frequency-SP/-RB is the RF carrier frequency (:SOUR:FREQ), although the IOC describes it as "AM frequency".
+name: "RS-SML01-Profile"
+manufacturer: "Rohde & Schwarz"
+model: "SML01"
+description: "R&S SML01 signal generator, commands of the EPICS IOC sml01-epics-ioc (SCPI, CR LF)"
+labels:
+  - "ascii-tcp"
+  - "signal-generator"
+  - "rs-sml01"
+
+deviceResources:
+  - name: "IDN-Cte"
+    description: "Device identification (*IDN?)"
+    isHidden: false
+    attributes:
+      readCommand: "*IDN?"
+      readRegex: '^\s*(.*?)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Reset-Cmd"
+    description: "Reset to default state (*RST;*CLS). Write true"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}*RST;*CLS;*OPC?{{else}}{{slice "write true to reset" 99}}{{end}}'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "Depth-SP"
+    description: "AM depth setpoint (:AM:DEPT)"
+    isHidden: false
+    attributes:
+      writeTemplate: ':AM:DEPT {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "%"
+
+  - name: "Depth-RB"
+    description: "AM depth readback (:AM:DEPT?)"
+    isHidden: false
+    attributes:
+      readCommand: ":AM:DEPT?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "%"
+
+  - name: "Frequency-SP"
+    description: "RF frequency setpoint (:SOUR:FREQ). The IOC calls it AM frequency"
+    isHidden: false
+    attributes:
+      writeTemplate: ':SOUR:FREQ {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "Hz"
+
+  - name: "Frequency-RB"
+    description: "RF frequency readback (:SOUR:FREQ?)"
+    isHidden: false
+    attributes:
+      readCommand: ":SOUR:FREQ?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "Hz"
+
+  - name: "FreqEnbl-Sel"
+    description: "AM on/off (:AM:STAT 1|0)"
+    isHidden: false
+    attributes:
+      writeTemplate: ':AM:STAT {{if .}}1{{else}}0{{end}};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "FreqEnbl-Sts"
+    description: "AM state (:AM:STAT?)"
+    isHidden: false
+    attributes:
+      readCommand: ":AM:STAT?"
+      readRegex: '^\s*([01])\s*$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+  - name: "RFLvl-SP"
+    description: "RF level setpoint (:POW:LEV:IMM)"
+    isHidden: false
+    attributes:
+      writeTemplate: ':POW:LEV:IMM {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "dBm"
+
+  - name: "RFLvl-RB"
+    description: "RF level readback (:POW:LEV:IMM?)"
+    isHidden: false
+    attributes:
+      readCommand: ":POW:LEV:IMM?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "dBm"
+
+  - name: "GeneralPwrLimit-SP"
+    description: "Maximum RF level setpoint (:POW:LIM:AMP)"
+    isHidden: false
+    attributes:
+      writeTemplate: ':POW:LIM:AMP {value};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Float64"
+      readWrite: "W"
+      units: "dBm"
+
+  - name: "GeneralPwrLimit-RB"
+    description: "Maximum RF level readback (:POW:LIM:AMP?)"
+    isHidden: false
+    attributes:
+      readCommand: ":POW:LIM:AMP?"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "Float64"
+      readWrite: "R"
+      units: "dBm"
+
+  - name: "OutputEnbl-Sel"
+    description: "Automatic level control on/off (:POW:ALC:STAT 1|0). Named RF output in the IOC, but it is ALC"
+    isHidden: false
+    attributes:
+      writeTemplate: ':POW:ALC:STAT {{if .}}1{{else}}0{{end}};*OPC?'
+      writeAckRegex: '^1$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "OutputEnbl-Sts"
+    description: "Automatic level control state (:POW:ALC:STAT?). Named RF output in the IOC, but it is ALC"
+    isHidden: false
+    attributes:
+      readCommand: ":POW:ALC:STAT?"
+      readRegex: '^\s*([01])\s*$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+deviceCommands:
+  # Every readback in one request; read-only, so it can be an autoEvent source.
+  - name: "AllReadbacks"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "Depth-RB"
+      - deviceResource: "Frequency-RB"
+      - deviceResource: "FreqEnbl-Sts"
+      - deviceResource: "RFLvl-RB"
+      - deviceResource: "GeneralPwrLimit-RB"
+      - deviceResource: "OutputEnbl-Sts"

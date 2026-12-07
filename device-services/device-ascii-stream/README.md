@@ -12,8 +12,10 @@ This file is the technical reference. For a plain-language explanation in Portug
 |---|---|---|---|
 | `Host` | yes | | Instrument (or serial-to-TCP gateway) address |
 | `Port` | yes | | TCP port |
-| `Terminator` | no | `CRLF` | Line ending used both ways: `CRLF`, `LF` or `CR` |
+| `Terminator` | no | `CRLF` | Delimiter used both ways: `CRLF`, `LF`, `CR`, or `SEMICOLON_FF` (literal ASCII `;FF`) |
 | `TimeoutMs` | no | `2000` | How long to wait for a reply, and for a connection attempt |
+
+Leave the delimiter out of commands and templates: the driver appends it before sending and strips it from replies before applying a regex. With `SEMICOLON_FF`, `OFF` and `;F` are payload; only the full `;FF` sequence ends a reply.
 
 ## Resource attributes
 
@@ -40,7 +42,7 @@ Reads:
 - The first resource that fails stops the request, and the error names it.
 
 Writes:
-- A value or a built command containing a line break is refused, so a value cannot inject a second command.
+- A value or a built command containing CR, LF, or the configured delimiter is refused, so a value cannot inject a second command.
 - One reply line is always read, even without `writeAckRegex`.
 - Writes are never resent automatically; retrying is the caller's decision.
 

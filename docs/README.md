@@ -20,6 +20,8 @@ Este repositório é **a oficina do software**: aqui se escrevem e testam os pro
 Páginas sobre um programa ou instrumento específico ficam perto dele:
 - [Como funciona o device-ascii-stream](../device-services/device-ascii-stream/COMO-FUNCIONA.md)
 - [Material de referência do MKS 937A](instruments/mks-937a/README.md)
+- [Material de referência do R&S SML01](instruments/rs-sml01/README.md)
+- [Material de referência do Keysight 33521A](instruments/agilent-33521a/README.md)
 
 ## Palavras que aparecem em todas as páginas
 

@@ -38,7 +38,7 @@ A pasta `config-sync/profiles/` guarda dois tipos de profile:
 
 ```mermaid
 flowchart TD
-    C["config-sync/profiles/"] --> OEM["Catálogo de instrumentos (OEM): MKS 937A, instrumento ASCII genérico, medidor de energia Modbus"]
+    C["config-sync/profiles/"] --> OEM["Catálogo de instrumentos (OEM): MKS 937A, R&S SML01, Keysight 33521A, instrumento ASCII genérico, medidor de energia Modbus"]
     C --> SIMP["Profiles dos simuladores: CLP de teste, tag única de teste"]
     OEM -. "ponto de partida" .-> FL["edgex-fleet-config: profiles de produção"]
     SIMP --> DEV["Ambiente de desenvolvimento e teste de ponta a ponta"]

@@ -2,12 +2,15 @@ package driver
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"text/template"
 	"time"
 
 	"github.com/edgexfoundry/device-sdk-go/v4/pkg/interfaces"
@@ -18,9 +21,12 @@ import (
 )
 
 const (
-	protocolName      = "ascii-tcp"
-	defaultTimeoutMs  = 2000
-	defaultTerminator = "CRLF"
+	protocolName             = "ascii-tcp"
+	defaultTimeoutMs         = 2000
+	defaultTerminator        = "CRLF"
+	defaultReconnectInterval = 5 * time.Second
+	tcpKeepAliveInterval     = 15 * time.Second
+	staleDrainTimeout        = 10 * time.Millisecond
 )
 
 type asciiConfig struct {
@@ -31,29 +37,53 @@ type asciiConfig struct {
 }
 
 type tcpClient struct {
-	mu     sync.Mutex
-	closed bool
-	cfg    asciiConfig
-	conn   net.Conn
-	reader *bufio.Reader
+	name              string
+	lc                logger.LoggingClient
+	reconnectInterval time.Duration
+	cfg               asciiConfig
+
+	opMu   sync.Mutex // serializes wire request/response exchanges for this device
+	dialMu sync.Mutex // serializes dial attempts between background loop and callers
+
+	stateMu      sync.Mutex // leaf lock protecting connection state fields (never held across I/O)
+	closed       bool
+	conn         net.Conn
+	reader       *bufio.Reader
+	dirty        bool // set after a read timeout; next exchange drains late bytes without closing TCP
+	lastDialFail time.Time
+	lastDialErr  error
+
+	ctx         context.Context
+	cancel      context.CancelFunc
+	reconnectCh chan struct{}
+	doneCh      chan struct{}
+	stopOnce    sync.Once
 }
 
 // Driver implements EdgeX ProtocolDriver for general request/response ASCII TCP instruments
-// using device-profile-defined commands and Go regular expressions.
+// driven declaratively by Go regular expressions and Go text/template write templates.
 type Driver struct {
-	lc         logger.LoggingClient
-	sdk        interfaces.DeviceServiceSDK
-	mu         sync.Mutex
-	clients    map[string]*tcpClient
+	lc                logger.LoggingClient
+	sdk               interfaces.DeviceServiceSDK
+	reconnectInterval time.Duration
+
+	mu      sync.Mutex
+	clients map[string]*tcpClient
+
 	regexMu    sync.RWMutex
 	regexCache map[string]*regexp.Regexp
+
+	tplMu    sync.RWMutex
+	tplCache map[string]*template.Template
 }
 
 // NewDriver constructs an ASCII stream ProtocolDriver.
 func NewDriver() *Driver {
 	return &Driver{
-		clients:    make(map[string]*tcpClient),
-		regexCache: make(map[string]*regexp.Regexp),
+		reconnectInterval: defaultReconnectInterval,
+		clients:           make(map[string]*tcpClient),
+		regexCache:        make(map[string]*regexp.Regexp),
+		tplCache:          make(map[string]*template.Template),
 	}
 }
 
@@ -66,15 +96,31 @@ func (d *Driver) Initialize(sdk interfaces.DeviceServiceSDK) error {
 }
 
 func (d *Driver) Start() error {
+	if d.sdk == nil {
+		return nil
+	}
+	for _, dev := range d.sdk.Devices() {
+		if _, ok := dev.Protocols[protocolName]; !ok {
+			continue
+		}
+		if err := d.AddDevice(dev.Name, dev.Protocols, dev.AdminState); err != nil && d.lc != nil {
+			d.lc.Warnf("failed to initialize %s client for device %q: %v", protocolName, dev.Name, err)
+		}
+	}
 	return nil
 }
 
 func (d *Driver) Stop(force bool) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	clients := make([]*tcpClient, 0, len(d.clients))
 	for name, tc := range d.clients {
-		tc.closeConn()
+		clients = append(clients, tc)
 		delete(d.clients, name)
+	}
+	d.mu.Unlock()
+
+	for _, tc := range clients {
+		tc.close()
 	}
 	return nil
 }
@@ -86,10 +132,16 @@ func (d *Driver) AddDevice(deviceName string, protocols map[string]models.Protoc
 	}
 	d.mu.Lock()
 	existing := d.clients[deviceName]
-	d.clients[deviceName] = &tcpClient{cfg: cfg}
+	if existing != nil && existing.cfg == cfg && !existing.isClosed() {
+		d.mu.Unlock()
+		return nil
+	}
+	tc := d.newTCPClient(deviceName, cfg)
+	d.clients[deviceName] = tc
 	d.mu.Unlock()
+
 	if existing != nil {
-		existing.closeConn()
+		existing.close()
 	}
 	return nil
 }
@@ -106,7 +158,7 @@ func (d *Driver) RemoveDevice(deviceName string, protocols map[string]models.Pro
 	}
 	d.mu.Unlock()
 	if ok {
-		tc.closeConn()
+		tc.close()
 	}
 	return nil
 }
@@ -126,40 +178,68 @@ func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]mode
 		return nil, err
 	}
 
-	results := make([]*dsModels.CommandValue, 0, len(reqs))
+	type readOp struct {
+		req     dsModels.CommandRequest
+		cmd     string
+		re      *regexp.Regexp
+		pattern string
+	}
+	ops := make([]readOp, len(reqs))
+	for i, req := range reqs {
+		readCmd, err := requiredAttr(req, "readCommand")
+		if err != nil {
+			return nil, err
+		}
+		var re *regexp.Regexp
+		pattern := optionalAttr(req, "readRegex")
+		if pattern != "" {
+			re, err = d.compileRegex(pattern)
+			if err != nil {
+				return nil, fmt.Errorf("resource %q invalid readRegex %q: %w", req.DeviceResourceName, pattern, err)
+			}
+		}
+		ops[i] = readOp{
+			req:     req,
+			cmd:     readCmd,
+			re:      re,
+			pattern: pattern,
+		}
+	}
+
+	results := make([]*dsModels.CommandValue, 0, len(ops))
 	err = d.withClient(deviceName, cfg, func(tc *tcpClient) error {
-		for _, req := range reqs {
-			readCmd, err := requiredAttr(req, "readCommand")
-			if err != nil {
-				return err
-			}
-			readRegexStr, err := requiredAttr(req, "readRegex")
-			if err != nil {
-				return err
-			}
-			re, err := d.compileRegex(readRegexStr)
-			if err != nil {
-				return fmt.Errorf("resource %q invalid readRegex %q: %w", req.DeviceResourceName, readRegexStr, err)
-			}
-
-			line, err := tc.exchange(readCmd)
-			if err != nil {
-				return fmt.Errorf("resource %q read exchange %q: %w", req.DeviceResourceName, readCmd, err)
+		// Coalesce identical readCommands within a single batch so multi-field
+		// instrument responses (e.g., all channels, relay status bitmasks, versions)
+		// only perform one wire exchange per batch.
+		batchCache := make(map[string]string, len(ops))
+		for _, op := range ops {
+			line, cached := batchCache[op.cmd]
+			if !cached {
+				var err error
+				line, err = tc.exchange(op.cmd)
+				if err != nil {
+					return fmt.Errorf("resource %q read exchange %q: %w", op.req.DeviceResourceName, op.cmd, err)
+				}
+				batchCache[op.cmd] = line
 			}
 
-			matched, err := extractRegexValue(re, line)
-			if err != nil {
-				return fmt.Errorf("resource %q regex %q on line %q: %w", req.DeviceResourceName, readRegexStr, line, err)
+			matched := line
+			if op.re != nil {
+				var err error
+				matched, err = extractRegexValue(op.re, line)
+				if err != nil {
+					return fmt.Errorf("resource %q regex %q on line %q: %w", op.req.DeviceResourceName, op.pattern, line, err)
+				}
 			}
 
-			typedVal, err := parseValue(req.Type, matched)
+			typedVal, err := parseValue(op.req.Type, matched)
 			if err != nil {
-				return fmt.Errorf("resource %q parse %q as %s: %w", req.DeviceResourceName, matched, req.Type, err)
+				return fmt.Errorf("resource %q parse %q as %s: %w", op.req.DeviceResourceName, matched, op.req.Type, err)
 			}
 
-			cv, err := dsModels.NewCommandValue(req.DeviceResourceName, req.Type, typedVal)
+			cv, err := dsModels.NewCommandValue(op.req.DeviceResourceName, op.req.Type, typedVal)
 			if err != nil {
-				return fmt.Errorf("resource %q create CommandValue: %w", req.DeviceResourceName, err)
+				return fmt.Errorf("resource %q create CommandValue: %w", op.req.DeviceResourceName, err)
 			}
 			results = append(results, cv)
 		}
@@ -181,21 +261,28 @@ func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]mod
 	}
 
 	type writeOp struct {
-		cmd    string
-		ackRe  *regexp.Regexp
+		cmd   string
+		ackRe *regexp.Regexp
 	}
 	ops := make([]writeOp, len(reqs))
 	for i, req := range reqs {
-		tpl, err := requiredAttr(req, "writeTemplate")
+		tplStr, err := requiredAttr(req, "writeTemplate")
 		if err != nil {
 			return err
 		}
-		valStr, err := formatParamValue(req.Type, params[i])
+		val, valStr, err := extractParamValue(req.Type, params[i])
 		if err != nil {
-			return fmt.Errorf("resource %q format write value: %w", req.DeviceResourceName, err)
+			return fmt.Errorf("resource %q extract write value: %w", req.DeviceResourceName, err)
 		}
 		if strings.ContainsAny(valStr, "\r\n") {
 			return fmt.Errorf("resource %q write value contains illegal line terminator character", req.DeviceResourceName)
+		}
+		rendered, err := d.renderWriteTemplate(tplStr, val, valStr)
+		if err != nil {
+			return fmt.Errorf("resource %q render writeTemplate %q: %w", req.DeviceResourceName, tplStr, err)
+		}
+		if strings.ContainsAny(rendered, "\r\n") {
+			return fmt.Errorf("resource %q rendered write command contains illegal line terminator character", req.DeviceResourceName)
 		}
 		var ackRe *regexp.Regexp
 		if ackPattern := optionalAttr(req, "writeAckRegex"); ackPattern != "" {
@@ -205,7 +292,7 @@ func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]mod
 			}
 		}
 		ops[i] = writeOp{
-			cmd:   strings.ReplaceAll(tpl, "{value}", valStr),
+			cmd:   rendered,
 			ackRe: ackRe,
 		}
 	}
@@ -213,6 +300,7 @@ func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]mod
 	return d.withClient(deviceName, cfg, func(tc *tcpClient) error {
 		for i, op := range ops {
 			// Always read one reply line to keep the TCP line stream synchronized.
+			// Never auto-retry commands; message-level retries belong to callers/AutoEvents.
 			reply, err := tc.exchange(op.cmd)
 			if err != nil {
 				return fmt.Errorf("resource %q write exchange %q: %w", reqs[i].DeviceResourceName, op.cmd, err)
@@ -245,75 +333,353 @@ func (d *Driver) compileRegex(pattern string) (*regexp.Regexp, error) {
 	return compiled, nil
 }
 
+func (d *Driver) compileTemplate(tplStr string) (*template.Template, error) {
+	d.tplMu.RLock()
+	tpl, ok := d.tplCache[tplStr]
+	d.tplMu.RUnlock()
+	if ok {
+		return tpl, nil
+	}
+	compiled, err := template.New("write").Option("missingkey=error").Parse(tplStr)
+	if err != nil {
+		return nil, err
+	}
+	d.tplMu.Lock()
+	if d.tplCache == nil {
+		d.tplCache = make(map[string]*template.Template)
+	}
+	d.tplCache[tplStr] = compiled
+	d.tplMu.Unlock()
+	return compiled, nil
+}
+
+func (d *Driver) renderWriteTemplate(tplStr string, val any, defaultStr string) (string, error) {
+	if strings.Contains(tplStr, "{{") {
+		tpl, err := d.compileTemplate(tplStr)
+		if err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		if err := tpl.Execute(&b, val); err != nil {
+			return "", err
+		}
+		return b.String(), nil
+	}
+	if strings.Contains(tplStr, "{value}") {
+		return strings.ReplaceAll(tplStr, "{value}", defaultStr), nil
+	}
+	return tplStr, nil
+}
+
+func (d *Driver) newTCPClient(deviceName string, cfg asciiConfig) *tcpClient {
+	interval := d.reconnectInterval
+	if interval <= 0 {
+		interval = defaultReconnectInterval
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	tc := &tcpClient{
+		name:              deviceName,
+		lc:                d.lc,
+		reconnectInterval: interval,
+		cfg:               cfg,
+		ctx:               ctx,
+		cancel:            cancel,
+		reconnectCh:       make(chan struct{}, 1),
+		doneCh:            make(chan struct{}),
+	}
+	go tc.maintainConnection()
+	return tc
+}
+
 func (d *Driver) getOrCreateClient(deviceName string, cfg asciiConfig) *tcpClient {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.clients == nil {
 		d.clients = make(map[string]*tcpClient)
 	}
 	tc, ok := d.clients[deviceName]
-	if !ok {
-		tc = &tcpClient{cfg: cfg}
+	var replaced *tcpClient
+	if !ok || tc.isClosed() || tc.cfg != cfg {
+		if ok {
+			replaced = tc
+		}
+		tc = d.newTCPClient(deviceName, cfg)
 		d.clients[deviceName] = tc
+	}
+	d.mu.Unlock()
+
+	if replaced != nil {
+		replaced.close()
 	}
 	return tc
 }
 
 func (d *Driver) withClient(deviceName string, cfg asciiConfig, fn func(*tcpClient) error) error {
 	tc := d.getOrCreateClient(deviceName, cfg)
-	tc.mu.Lock()
-	defer tc.mu.Unlock()
+	tc.opMu.Lock()
+	defer tc.opMu.Unlock()
 
-	if tc.closed {
-		return fmt.Errorf("device %q client was closed or replaced; retry", deviceName)
-	}
-
-	if tc.conn != nil && tc.cfg != cfg {
-		tc.closeUnlocked()
-		tc.cfg = cfg
-	}
-
-	if tc.conn == nil {
-		if err := tc.connectUnlocked(cfg); err != nil {
-			return err
-		}
-	}
-
-	if err := fn(tc); err != nil {
-		// Close and discard bufio.Reader on any error/timeout so buffered stale bytes never leak.
-		tc.closeUnlocked()
+	if err := tc.ensureConnected(); err != nil {
 		return err
 	}
-	return nil
+	return fn(tc)
 }
 
-func (tc *tcpClient) connectUnlocked(cfg asciiConfig) error {
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	timeout := time.Duration(cfg.TimeoutMs) * time.Millisecond
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+func (tc *tcpClient) maintainConnection() {
+	defer close(tc.doneCh)
+	for {
+		select {
+		case <-tc.ctx.Done():
+			return
+		default:
+		}
+
+		if !tc.isConnected() {
+			if err := tc.tryDial(); err != nil {
+				if tc.ctx.Err() != nil {
+					return
+				}
+				tc.logWarn("ascii-tcp %q (%s:%d) connect failed: %v; retrying in %s",
+					tc.name, tc.cfg.Host, tc.cfg.Port, err, tc.reconnectInterval)
+				timer := time.NewTimer(tc.reconnectInterval)
+				select {
+				case <-tc.ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				continue
+			}
+			tc.logInfo("ascii-tcp %q connected to %s:%d", tc.name, tc.cfg.Host, tc.cfg.Port)
+		}
+
+		// Connected: stay idle until a transport disconnect is signaled or client stops.
+		select {
+		case <-tc.ctx.Done():
+			return
+		case <-tc.reconnectCh:
+		}
+	}
+}
+
+func (tc *tcpClient) ensureConnected() error {
+	tc.stateMu.Lock()
+	if tc.closed {
+		tc.stateMu.Unlock()
+		return fmt.Errorf("device %q client was closed or replaced", tc.name)
+	}
+	if tc.conn != nil {
+		tc.stateMu.Unlock()
+		return nil
+	}
+	lastFail := tc.lastDialFail
+	lastErr := tc.lastDialErr
+	tc.stateMu.Unlock()
+
+	// If the background supervisor already failed recently, fail fast instead of
+	// hammering the unreachable endpoint on every AutoEvent tick.
+	if !lastFail.IsZero() && time.Since(lastFail) < tc.reconnectInterval {
+		return fmt.Errorf("device %q not connected (reconnecting every %s): %w", tc.name, tc.reconnectInterval, lastErr)
+	}
+	return tc.tryDial()
+}
+
+func (tc *tcpClient) tryDial() error {
+	tc.dialMu.Lock()
+	defer tc.dialMu.Unlock()
+
+	tc.stateMu.Lock()
+	if tc.closed {
+		tc.stateMu.Unlock()
+		return fmt.Errorf("device %q client was closed", tc.name)
+	}
+	if tc.conn != nil {
+		tc.stateMu.Unlock()
+		return nil
+	}
+	tc.stateMu.Unlock()
+
+	addr := net.JoinHostPort(tc.cfg.Host, strconv.Itoa(tc.cfg.Port))
+	dialer := &net.Dialer{
+		Timeout:   time.Duration(tc.cfg.TimeoutMs) * time.Millisecond,
+		KeepAlive: tcpKeepAliveInterval,
+	}
+	conn, err := dialer.DialContext(tc.ctx, "tcp", addr)
 	if err != nil {
-		return fmt.Errorf("dial ascii-tcp %s: %w", addr, err)
+		wrapped := fmt.Errorf("dial %s %s: %w", protocolName, addr, err)
+		tc.stateMu.Lock()
+		tc.lastDialFail = time.Now()
+		tc.lastDialErr = wrapped
+		tc.stateMu.Unlock()
+		return wrapped
+	}
+
+	tc.stateMu.Lock()
+	if tc.closed || tc.conn != nil {
+		tc.stateMu.Unlock()
+		_ = conn.Close()
+		return nil
 	}
 	tc.conn = conn
 	tc.reader = bufio.NewReader(conn)
-	tc.cfg = cfg
+	tc.dirty = false
+	tc.lastDialFail = time.Time{}
+	tc.lastDialErr = nil
+	tc.stateMu.Unlock()
 	return nil
 }
 
+// exchange sends one command and reads one terminated reply line.
+// It only closes the TCP socket on real transport/I/O errors (EOF, reset, write failure).
+// Read timeouts mark the stream dirty so late bytes are drained before the next exchange
+// without tearing down a healthy TCP connection.
 func (tc *tcpClient) exchange(command string) (string, error) {
-	timeout := time.Duration(tc.cfg.TimeoutMs) * time.Millisecond
-	if err := tc.conn.SetDeadline(time.Now().Add(timeout)); err != nil {
-		return "", err
-	}
-	payload := command + tc.cfg.Terminator
-	if _, err := tc.conn.Write([]byte(payload)); err != nil {
-		return "", err
-	}
-	line, err := readLineWithTerm(tc.reader, tc.cfg.Terminator)
+	conn, reader, dirty, err := tc.snapshotConn()
 	if err != nil {
 		return "", err
 	}
+
+	if dirty {
+		if err := tc.drainStale(conn, reader); err != nil {
+			tc.dropConn(conn)
+			return "", err
+		}
+		tc.setDirty(false)
+	}
+
+	timeout := time.Duration(tc.cfg.TimeoutMs) * time.Millisecond
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		tc.dropConn(conn)
+		return "", err
+	}
+
+	payload := command + tc.cfg.Terminator
+	if _, err := conn.Write([]byte(payload)); err != nil {
+		tc.dropConn(conn)
+		return "", err
+	}
+
+	line, err := readLineWithTerm(reader, tc.cfg.Terminator)
+	if err != nil {
+		if isTimeoutErr(err) {
+			// Device did not answer in time. Keep TCP open, flag stream dirty so any
+			// late reply is drained before the next command, and never auto-resend.
+			tc.setDirty(true)
+			_ = conn.SetDeadline(time.Time{})
+			return "", err
+		}
+		tc.dropConn(conn)
+		return "", err
+	}
+	_ = conn.SetDeadline(time.Time{})
 	return line, nil
+}
+
+// drainStale discards any late bytes left in the buffer or kernel receive queue after
+// a previous read timeout. Returns non-nil only if the TCP connection itself died.
+func (tc *tcpClient) drainStale(conn net.Conn, reader *bufio.Reader) error {
+	if n := reader.Buffered(); n > 0 {
+		if _, err := reader.Discard(n); err != nil {
+			return err
+		}
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(staleDrainTimeout)); err != nil {
+		return err
+	}
+	var buf [256]byte
+	for {
+		_, err := reader.Read(buf[:])
+		if err != nil {
+			if isTimeoutErr(err) {
+				_ = conn.SetReadDeadline(time.Time{})
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+func (tc *tcpClient) snapshotConn() (net.Conn, *bufio.Reader, bool, error) {
+	tc.stateMu.Lock()
+	defer tc.stateMu.Unlock()
+	if tc.closed {
+		return nil, nil, false, fmt.Errorf("device %q client closed", tc.name)
+	}
+	if tc.conn == nil {
+		return nil, nil, false, fmt.Errorf("device %q not connected", tc.name)
+	}
+	return tc.conn, tc.reader, tc.dirty, nil
+}
+
+func (tc *tcpClient) setDirty(dirty bool) {
+	tc.stateMu.Lock()
+	tc.dirty = dirty
+	tc.stateMu.Unlock()
+}
+
+func (tc *tcpClient) isConnected() bool {
+	tc.stateMu.Lock()
+	defer tc.stateMu.Unlock()
+	return !tc.closed && tc.conn != nil
+}
+
+func (tc *tcpClient) isClosed() bool {
+	tc.stateMu.Lock()
+	defer tc.stateMu.Unlock()
+	return tc.closed
+}
+
+// dropConn closes the broken socket and wakes the background reconnect loop.
+func (tc *tcpClient) dropConn(broken net.Conn) {
+	tc.stateMu.Lock()
+	if tc.conn == broken && tc.conn != nil {
+		_ = tc.conn.Close()
+		tc.conn = nil
+		tc.reader = nil
+		tc.dirty = false
+	}
+	closed := tc.closed
+	tc.stateMu.Unlock()
+
+	if !closed {
+		select {
+		case tc.reconnectCh <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (tc *tcpClient) close() {
+	tc.stopOnce.Do(func() {
+		tc.stateMu.Lock()
+		tc.closed = true
+		conn := tc.conn
+		tc.conn = nil
+		tc.reader = nil
+		tc.stateMu.Unlock()
+
+		tc.cancel()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		<-tc.doneCh
+	})
+}
+
+func (tc *tcpClient) logInfo(msg string, args ...any) {
+	if tc.lc != nil {
+		tc.lc.Infof(msg, args...)
+	}
+}
+
+func (tc *tcpClient) logWarn(msg string, args ...any) {
+	if tc.lc != nil {
+		tc.lc.Warnf(msg, args...)
+	}
+}
+
+func isTimeoutErr(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func readLineWithTerm(r *bufio.Reader, term string) (string, error) {
@@ -325,22 +691,11 @@ func readLineWithTerm(r *bufio.Reader, term string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimRight(raw, "\r\n"), nil
-}
-
-func (tc *tcpClient) closeConn() {
-	tc.mu.Lock()
-	defer tc.mu.Unlock()
-	tc.closed = true
-	tc.closeUnlocked()
-}
-
-func (tc *tcpClient) closeUnlocked() {
-	if tc.conn != nil {
-		_ = tc.conn.Close()
-		tc.conn = nil
+	line := strings.TrimRight(raw, "\r\n")
+	if term == "\r" {
+		line = strings.TrimLeft(line, "\n")
 	}
-	tc.reader = nil
+	return line, nil
 }
 
 func extractRegexValue(re *regexp.Regexp, line string) (string, error) {
@@ -355,6 +710,9 @@ func extractRegexValue(re *regexp.Regexp, line string) (string, error) {
 }
 
 func parseValue(valueType, raw string) (any, error) {
+	if valueType == common.ValueTypeString {
+		return raw, nil
+	}
 	s := strings.TrimSpace(raw)
 	switch valueType {
 	case common.ValueTypeFloat32:
@@ -363,48 +721,116 @@ func parseValue(valueType, raw string) (any, error) {
 			return nil, err
 		}
 		return float32(v), nil
+	case common.ValueTypeFloat64:
+		return strconv.ParseFloat(s, 64)
+	case common.ValueTypeInt8:
+		v, err := strconv.ParseInt(s, 10, 8)
+		return int8(v), err
+	case common.ValueTypeInt16:
+		v, err := strconv.ParseInt(s, 10, 16)
+		return int16(v), err
 	case common.ValueTypeInt32:
 		v, err := strconv.ParseInt(s, 10, 32)
-		if err != nil {
-			return nil, err
-		}
-		return int32(v), nil
+		return int32(v), err
+	case common.ValueTypeInt64:
+		return strconv.ParseInt(s, 10, 64)
+	case common.ValueTypeUint8:
+		v, err := strconv.ParseUint(s, 10, 8)
+		return uint8(v), err
+	case common.ValueTypeUint16:
+		v, err := strconv.ParseUint(s, 10, 16)
+		return uint16(v), err
+	case common.ValueTypeUint32:
+		v, err := strconv.ParseUint(s, 10, 32)
+		return uint32(v), err
+	case common.ValueTypeUint64:
+		return strconv.ParseUint(s, 10, 64)
 	case common.ValueTypeBool:
 		return strconv.ParseBool(s)
-	case common.ValueTypeString:
-		return raw, nil
 	default:
-		return nil, fmt.Errorf("unsupported valueType %q (supported: Float32, Int32, Bool, String)", valueType)
+		return nil, fmt.Errorf("unsupported valueType %q", valueType)
 	}
 }
 
-func formatParamValue(valueType string, param *dsModels.CommandValue) (string, error) {
+func extractParamValue(valueType string, param *dsModels.CommandValue) (any, string, error) {
 	if param == nil {
-		return "", fmt.Errorf("nil command value")
+		return nil, "", fmt.Errorf("nil command value")
 	}
 	switch valueType {
 	case common.ValueTypeFloat32:
 		v, err := param.Float32Value()
 		if err != nil {
-			return "", err
+			return nil, "", err
 		}
-		return strconv.FormatFloat(float64(v), 'f', -1, 32), nil
+		return v, strconv.FormatFloat(float64(v), 'f', -1, 32), nil
+	case common.ValueTypeFloat64:
+		v, err := param.Float64Value()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, strconv.FormatFloat(v, 'f', -1, 64), nil
+	case common.ValueTypeInt8:
+		v, err := param.Int8Value()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, strconv.FormatInt(int64(v), 10), nil
+	case common.ValueTypeInt16:
+		v, err := param.Int16Value()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, strconv.FormatInt(int64(v), 10), nil
 	case common.ValueTypeInt32:
 		v, err := param.Int32Value()
 		if err != nil {
-			return "", err
+			return nil, "", err
 		}
-		return strconv.FormatInt(int64(v), 10), nil
+		return v, strconv.FormatInt(int64(v), 10), nil
+	case common.ValueTypeInt64:
+		v, err := param.Int64Value()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, strconv.FormatInt(v, 10), nil
+	case common.ValueTypeUint8:
+		v, err := param.Uint8Value()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, strconv.FormatUint(uint64(v), 10), nil
+	case common.ValueTypeUint16:
+		v, err := param.Uint16Value()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, strconv.FormatUint(uint64(v), 10), nil
+	case common.ValueTypeUint32:
+		v, err := param.Uint32Value()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, strconv.FormatUint(uint64(v), 10), nil
+	case common.ValueTypeUint64:
+		v, err := param.Uint64Value()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, strconv.FormatUint(v, 10), nil
 	case common.ValueTypeBool:
 		v, err := param.BoolValue()
 		if err != nil {
-			return "", err
+			return nil, "", err
 		}
-		return strconv.FormatBool(v), nil
+		return v, strconv.FormatBool(v), nil
 	case common.ValueTypeString:
-		return param.StringValue()
+		v, err := param.StringValue()
+		if err != nil {
+			return nil, "", err
+		}
+		return v, v, nil
 	default:
-		return "", fmt.Errorf("unsupported valueType %q (supported: Float32, Int32, Bool, String)", valueType)
+		return nil, "", fmt.Errorf("unsupported valueType %q", valueType)
 	}
 }
 

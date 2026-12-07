@@ -83,7 +83,7 @@ func startMockASCIIServer(t *testing.T, dropFirstWrite bool) (string, string, *a
 }
 
 func TestASCIIReadWriteAndAck(t *testing.T) {
-	host, port, _ := startMockASCIIServer(t, false)
+	host, port, connCount := startMockASCIIServer(t, false)
 	drv := NewDriver()
 	_ = drv.Initialize(nil)
 	t.Cleanup(func() { _ = drv.Stop(true) })
@@ -167,7 +167,7 @@ func TestASCIIReadWriteAndAck(t *testing.T) {
 		t.Fatalf("read back SP = %v, want 42.5", gotSP)
 	}
 
-	// Write ack mismatch must fail
+	// Write ack mismatch must fail WITHOUT closing the TCP connection
 	badCV, _ := dsModels.NewCommandValue("Bad", common.ValueTypeString, "x")
 	badReq := []dsModels.CommandRequest{{
 		DeviceResourceName: "Bad",
@@ -178,6 +178,27 @@ func TestASCIIReadWriteAndAck(t *testing.T) {
 		t.Fatal("expected ack mismatch error")
 	}
 
+	// Regex mismatch on read must also keep the TCP connection open
+	if _, err := drv.HandleReadCommands("inst-1", protocols, []dsModels.CommandRequest{{
+		DeviceResourceName: "BadMatch",
+		Type:               common.ValueTypeFloat32,
+		Attributes:         map[string]any{"readCommand": "MEAS:MODE?", "readRegex": `^NUM=([0-9]+)$`},
+	}}); err == nil {
+		t.Fatal("expected regex mismatch error")
+	}
+
+	// Subsequent read still uses the exact same TCP connection (connCount == 1)
+	if _, err := drv.HandleReadCommands("inst-1", protocols, []dsModels.CommandRequest{{
+		DeviceResourceName: "ModeRaw",
+		Type:               common.ValueTypeString,
+		Attributes:         map[string]any{"readCommand": "MEAS:MODE?"}, // optional readRegex -> full line
+	}}); err != nil {
+		t.Fatalf("read after parse/ack error failed: %v", err)
+	}
+	if connCount.Load() != 1 {
+		t.Fatalf("expected TCP connection to stay open (connCount=1), got %d", connCount.Load())
+	}
+
 	// String write containing CRLF/LF injection must be rejected before sending
 	injCV, _ := dsModels.NewCommandValue("Bad", common.ValueTypeString, "x\r\nSET:SP 999")
 	if err := drv.HandleWriteCommands("inst-1", protocols, badReq, []*dsModels.CommandValue{injCV}); err == nil {
@@ -185,9 +206,209 @@ func TestASCIIReadWriteAndAck(t *testing.T) {
 	}
 }
 
+func TestGoTemplatesCoalescingAndScalarTypes(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var mu sync.Mutex
+	var received []string
+	var multiCount atomic.Int32
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\r')
+					if err != nil {
+						return
+					}
+					cmd := strings.TrimRight(line, "\r\n")
+					mu.Lock()
+					received = append(received, cmd)
+					mu.Unlock()
+
+					var resp string
+					switch cmd {
+					case "MULTI":
+						multiCount.Add(1)
+						resp = "1.25E-06,4294967295,-9999999999"
+					default:
+						resp = "OK"
+					}
+					_, _ = fmt.Fprintf(c, "%s\r", resp)
+				}
+			}(conn)
+		}
+	}()
+
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	drv := NewDriver()
+	_ = drv.Initialize(nil)
+	t.Cleanup(func() { _ = drv.Stop(true) })
+
+	protocols := map[string]models.ProtocolProperties{
+		"ascii-tcp": {"Host": host, "Port": port, "Terminator": "CR", "TimeoutMs": "1000"},
+	}
+
+	// Coalesced batch read across Float64, Uint32, Int64
+	vals, err := drv.HandleReadCommands("tpl-dev", protocols, []dsModels.CommandRequest{
+		{DeviceResourceName: "F64", Type: common.ValueTypeFloat64, Attributes: map[string]any{"readCommand": "MULTI", "readRegex": `^([^,]+),`}},
+		{DeviceResourceName: "U32", Type: common.ValueTypeUint32, Attributes: map[string]any{"readCommand": "MULTI", "readRegex": `^[^,]+,([^,]+),`}},
+		{DeviceResourceName: "I64", Type: common.ValueTypeInt64, Attributes: map[string]any{"readCommand": "MULTI", "readRegex": `^[^,]+,[^,]+,(.+)$`}},
+	})
+	if err != nil {
+		t.Fatalf("coalesced read: %v", err)
+	}
+	if multiCount.Load() != 1 {
+		t.Fatalf("expected 1 coalesced wire exchange for MULTI, got %d", multiCount.Load())
+	}
+	if f64, _ := vals[0].Float64Value(); math.Abs(f64-1.25e-6) > 1e-12 {
+		t.Fatalf("F64 = %v, want 1.25e-6", f64)
+	}
+	if u32, _ := vals[1].Uint32Value(); u32 != 4294967295 {
+		t.Fatalf("U32 = %v, want 4294967295", u32)
+	}
+	if i64, _ := vals[2].Int64Value(); i64 != -9999999999 {
+		t.Fatalf("I64 = %v, want -9999999999", i64)
+	}
+
+	// Go text/template writes: scientific notation, zero-disable, bool command switching, literal command
+	fVal, _ := dsModels.NewCommandValue("SP", common.ValueTypeFloat32, float32(1.2e-5))
+	zVal, _ := dsModels.NewCommandValue("SP", common.ValueTypeFloat32, float32(0))
+	bTrue, _ := dsModels.NewCommandValue("CC", common.ValueTypeBool, true)
+	bFalse, _ := dsModels.NewCommandValue("CC", common.ValueTypeBool, false)
+	trigVal, _ := dsModels.NewCommandValue("Reset", common.ValueTypeBool, true)
+
+	spReq := dsModels.CommandRequest{
+		DeviceResourceName: "SP",
+		Type:               common.ValueTypeFloat32,
+		Attributes:         map[string]any{"writeTemplate": `{{if .}}RLY1={{printf "%.1E" .}}{{else}}RLY1=0{{end}}`, "writeAckRegex": `^OK$`},
+	}
+	ccReq := dsModels.CommandRequest{
+		DeviceResourceName: "CC",
+		Type:               common.ValueTypeBool,
+		Attributes:         map[string]any{"writeTemplate": `{{if .}}ECC1{{else}}XCC1{{end}}`, "writeAckRegex": `^OK$`},
+	}
+	rstReq := dsModels.CommandRequest{
+		DeviceResourceName: "Reset",
+		Type:               common.ValueTypeBool,
+		Attributes:         map[string]any{"writeTemplate": "HWRESET", "writeAckRegex": `^OK$`},
+	}
+
+	if err := drv.HandleWriteCommands("tpl-dev", protocols,
+		[]dsModels.CommandRequest{spReq, spReq, ccReq, ccReq, rstReq},
+		[]*dsModels.CommandValue{fVal, zVal, bTrue, bFalse, trigVal},
+	); err != nil {
+		t.Fatalf("template writes failed: %v", err)
+	}
+
+	mu.Lock()
+	got := append([]string(nil), received[1:]...) // skip initial MULTI
+	mu.Unlock()
+	want := []string{"RLY1=1.2E-05", "RLY1=0", "ECC1", "XCC1", "HWRESET"}
+	if len(got) != len(want) {
+		t.Fatalf("sent commands = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("command[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestTimeoutKeepsConnectionOpenAndDrainsLateReply(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var connCount atomic.Int32
+	var slowCount atomic.Int32
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			connCount.Add(1)
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\r')
+					if err != nil {
+						return
+					}
+					cmd := strings.TrimRight(line, "\r\n")
+					if cmd == "SLOW" {
+						slowCount.Add(1)
+						// Respond AFTER client's 60ms timeout so a late reply sits in TCP buffer.
+						time.Sleep(110 * time.Millisecond)
+						_, _ = fmt.Fprintf(c, "STALE_LATE\r")
+						continue
+					}
+					_, _ = fmt.Fprintf(c, "FRESH=42\r")
+				}
+			}(conn)
+		}
+	}()
+
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	drv := NewDriver()
+	_ = drv.Initialize(nil)
+	t.Cleanup(func() { _ = drv.Stop(true) })
+
+	protocols := map[string]models.ProtocolProperties{
+		"ascii-tcp": {"Host": host, "Port": port, "Terminator": "CR", "TimeoutMs": "60"},
+	}
+
+	// First command times out -> must NOT auto-resend, must NOT close TCP
+	if _, err := drv.HandleReadCommands("slow-dev", protocols, []dsModels.CommandRequest{{
+		DeviceResourceName: "Slow",
+		Type:               common.ValueTypeString,
+		Attributes:         map[string]any{"readCommand": "SLOW"},
+	}}); err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if slowCount.Load() != 1 {
+		t.Fatalf("driver must never auto-resend messages: slowCount = %d, want 1", slowCount.Load())
+	}
+
+	// Wait for the late reply to arrive in the socket buffer
+	time.Sleep(90 * time.Millisecond)
+
+	// Next command must drain STALE_LATE and read FRESH=42 on the SAME TCP connection
+	vals, err := drv.HandleReadCommands("slow-dev", protocols, []dsModels.CommandRequest{{
+		DeviceResourceName: "Fresh",
+		Type:               common.ValueTypeInt32,
+		Attributes:         map[string]any{"readCommand": "FAST", "readRegex": `^FRESH=(\d+)$`},
+	}})
+	if err != nil {
+		t.Fatalf("read after timeout failed: %v", err)
+	}
+	if v, _ := vals[0].Int32Value(); v != 42 {
+		t.Fatalf("Fresh = %d, want 42", v)
+	}
+	if connCount.Load() != 1 {
+		t.Fatalf("timeout must not tear down TCP socket: connCount = %d, want 1", connCount.Load())
+	}
+}
+
 func TestReconnectAfterDropAndConcurrency(t *testing.T) {
 	host, port, connCount := startMockASCIIServer(t, true)
 	drv := NewDriver()
+	drv.reconnectInterval = 50 * time.Millisecond
 	_ = drv.Initialize(nil)
 	t.Cleanup(func() { _ = drv.Stop(true) })
 
@@ -202,12 +423,12 @@ func TestReconnectAfterDropAndConcurrency(t *testing.T) {
 		Attributes:         map[string]any{"writeTemplate": "SET:SP {value}", "writeAckRegex": `^OK$`},
 	}}
 
-	// First write gets EOF from server drop
+	// First write gets EOF from server drop (must NOT resend write)
 	if err := drv.HandleWriteCommands("inst-drop", protocols, writeReq, []*dsModels.CommandValue{spCV}); err == nil {
 		t.Fatal("expected EOF error on dropped connection")
 	}
 
-	// Subsequent read must transparently reconnect and succeed
+	// Subsequent concurrent reads transparently share the reconnected TCP connection
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
 	for i := 0; i < 8; i++ {
@@ -232,5 +453,97 @@ func TestReconnectAfterDropAndConcurrency(t *testing.T) {
 	if connCount.Load() < 2 {
 		t.Fatalf("expected reconnect (>=2 connections), got %d", connCount.Load())
 	}
-	_ = time.Millisecond
+}
+
+func TestBackgroundReconnectSupervisor(t *testing.T) {
+	// Reserve an ephemeral port, then close it so the device starts unreachable.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	host, port, _ := net.SplitHostPort(addr)
+	_ = ln.Close()
+
+	drv := NewDriver()
+	drv.reconnectInterval = 50 * time.Millisecond
+	_ = drv.Initialize(nil)
+	t.Cleanup(func() { _ = drv.Stop(true) })
+
+	protocols := map[string]models.ProtocolProperties{
+		"ascii-tcp": {"Host": host, "Port": port, "Terminator": "CR", "TimeoutMs": "200"},
+	}
+	if err := drv.AddDevice("bg-dev", protocols, models.Unlocked); err != nil {
+		t.Fatalf("AddDevice: %v", err)
+	}
+
+	// While server is down, reads fail immediately without hanging.
+	if _, err := drv.HandleReadCommands("bg-dev", protocols, []dsModels.CommandRequest{{
+		DeviceResourceName: "Ping",
+		Type:               common.ValueTypeString,
+		Attributes:         map[string]any{"readCommand": "PING"},
+	}}); err == nil {
+		t.Fatal("expected error while device is down")
+	}
+
+	// Bring server up on the same address; background supervisor must connect automatically.
+	ln2, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("re-listen %s: %v", addr, err)
+	}
+	t.Cleanup(func() { _ = ln2.Close() })
+
+	connectedCh := make(chan struct{}, 1)
+	go func() {
+		for {
+			conn, err := ln2.Accept()
+			if err != nil {
+				return
+			}
+			select {
+			case connectedCh <- struct{}{}:
+			default:
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\r')
+					if err != nil {
+						return
+					}
+					if strings.TrimRight(line, "\r\n") == "PING" {
+						_, _ = fmt.Fprintf(c, "PONG\r")
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	// Wait for the background loop to connect on its own (no commands sent!)
+	select {
+	case <-connectedCh:
+	case <-time.After(1 * time.Second):
+		t.Fatal("background reconnect supervisor did not connect after server came up")
+	}
+
+	// Poll briefly for stateMu to finish storing conn, then verify read succeeds.
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		vals, err := drv.HandleReadCommands("bg-dev", protocols, []dsModels.CommandRequest{{
+			DeviceResourceName: "Ping",
+			Type:               common.ValueTypeString,
+			Attributes:         map[string]any{"readCommand": "PING"},
+		}})
+		if err == nil {
+			if s, _ := vals[0].StringValue(); s != "PONG" {
+				t.Fatalf("Ping = %q, want PONG", s)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("read failed after background reconnect: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

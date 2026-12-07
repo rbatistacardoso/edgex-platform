@@ -31,4 +31,6 @@ go test ./...
 docker build -t app-timescale-export:dev .
 ```
 
+The `Dockerfile` stamps the SDK version (read from `go.mod`) and the app version (`--build-arg VERSION`, set by `make release`). Without the SDK version the store-and-forward table manager sees its own `4.0.0-dev` schema as newer than `0.0.0` and refuses to start, so nothing is exported.
+
 In the fleet, `edgex-fleet-config/app-timescale-export.yaml` is mounted over `/res/configuration.yaml`.

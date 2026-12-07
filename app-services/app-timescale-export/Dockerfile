@@ -5,7 +5,14 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/app-timescale-export ./cmd
+# The SDK's store-and-forward refuses to start unless SDKVersion is stamped (default 0.0.0 is
+# "older" than its own tables), so stamp it from go.mod. VERSION is this app's release version.
+ARG VERSION=0.0.0-dev
+RUN SDK=$(go list -m -f '{{.Version}}' github.com/edgexfoundry/app-functions-sdk-go/v4 | sed 's/^v//') && \
+    CGO_ENABLED=0 go build -ldflags="-s -w \
+      -X github.com/edgexfoundry/app-functions-sdk-go/v4/internal.SDKVersion=$SDK \
+      -X github.com/edgexfoundry/app-functions-sdk-go/v4/internal.ApplicationVersion=$VERSION" \
+      -o /out/app-timescale-export ./cmd
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata

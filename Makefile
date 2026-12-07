@@ -43,7 +43,7 @@ release:
 	docker build -t $(REGISTRY)/device-ethernetip:$(VERSION) device-services/device-ethernetip
 	docker build -t $(REGISTRY)/device-ascii-stream:$(VERSION) device-services/device-ascii-stream
 	docker build -t $(REGISTRY)/edgex-config-sync:$(VERSION) config-sync
-	docker build -t $(REGISTRY)/app-timescale-export:$(VERSION) app-services/app-timescale-export
+	docker build --build-arg VERSION=$(VERSION) -t $(REGISTRY)/app-timescale-export:$(VERSION) app-services/app-timescale-export
 	docker push $(REGISTRY)/device-ethernetip:$(VERSION)
 	docker push $(REGISTRY)/device-ascii-stream:$(VERSION)
 	docker push $(REGISTRY)/edgex-config-sync:$(VERSION)

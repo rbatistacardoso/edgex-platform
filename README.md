@@ -11,7 +11,7 @@ Software for the EdgeX Foundry v4 fleet (custom device services, `edgex-config-s
 - `simulators/` — Lightweight pure-Go simulators for Modbus TCP (`modbus-sim`), CompactLogix EtherNet/IP (`ethernetip-sim`), and ASCII TCP (`ascii-sim`).
 - `compose.dev.yaml` — Local development stack combining official EdgeX v4 images with local service builds and simulators.
 - `scripts/smoke_test.sh` — End-to-end read, write, and MQTT export verification for all three connectors.
-- `docs/DIAGNOSTICO.md` — Troubleshooting guide (in Portuguese) for when device data stops arriving.
+- `docs/` — Plain-language wiki in Portuguese, with diagrams; index at [docs/README.md](docs/README.md). Includes `DIAGNOSTICO.md`, the troubleshooting guide for when device data stops arriving.
 - `docs/instruments/` — Reference material used to write OEM profiles (vendor manuals are kept locally, not in git).
 
 ## Quick Start

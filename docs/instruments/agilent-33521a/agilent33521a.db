@@ -1,0 +1,547 @@
+record(stringin, "$(DEVICE)IDN-Cte") {
+    field(DESC, "Device identification")
+    field(PINI, "YES")
+    field(DTYP, "stream")
+    field(INP, "@agilent33521a.proto getID $(PORT)")
+}
+
+record(bo, "$(DEVICE)ChanOut-Sel") {
+    field(DESC, "Enable channel output")
+    field(PINI, "YES")
+    field(ZNAM, "OFF")
+    field(ONAM, "ON")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto channelOutputEnable $(PORT)")
+    field(FLNK, "$(DEVICE)ChanOut-Sts")
+}
+
+record(bi, "$(DEVICE)ChanOut-Sts") {
+    field(DESC, "Read channel output status")
+    field(ZNAM, "OFF")
+    field(ONAM, "ON")
+    field(DTYP, "stream")
+    field(INP, "@agilent33521a.proto channelOutputRead $(PORT)")
+}
+
+record(mbbi, "$(DEVICE)WfmFunction-Sts") {
+    field(DESC, "Read current waveform function")
+    field(ZRST, "Sine")
+    field(ONST, "Square")
+    field(TWST, "Triangle")
+    field(THST, "Ramp")
+    field(FRST, "Pulse")
+    field(FVST, "Pseudo-random Bit Stream")
+    field(SXST, "Noise")
+    field(SVST, "Arbitrary")
+    field(EIST, "DC")
+    field(DTYP, "stream")
+    field(INP, "@agilent33521a.proto getWaveformFunction $(PORT)")
+}
+
+record(mbbo, "$(DEVICE)WfmFunction-Sel") {
+    field(DESC, "Select waveform function")
+    field(PINI, "YES")
+    field(ZRST, "Sine")
+    field(ONST, "Square")
+    field(TWST, "Triangle")
+    field(THST, "Ramp")
+    field(FRST, "Pulse")
+    field(FVST, "Pseudo-random Bit Stream")
+    field(SXST, "Noise")
+    field(SVST, "Arbitrary")
+    field(EIST, "DC")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto setWaveformFunction $(PORT)")
+    field(FLNK, "$(DEVICE)WfmFunction-Sts")
+}
+
+record(ai, "$(DEVICE)Freq-RB") {
+    field(DESC, "Read configured frequency")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(PREC, "6")
+    field(INP, "@agilent33521a.proto getFrequency $(PORT)")
+}
+
+record(ao, "$(DEVICE)Freq-SP") {
+    field(DESC, "Configure frequency value")
+    field(PINI, "YES")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(DRVH, "30000000")
+    field(DRVL, "0.000001")
+    field(PREC, "6")
+    field(OUT, "@agilent33521a.proto setFrequency $(PORT)")
+    field(FLNK, "$(DEVICE)Freq-RB")
+}
+
+record(ai, "$(DEVICE)FreqStart-RB") {
+    field(DESC, "Read configured start frequency")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(PREC, "6")
+    field(INP, "@agilent33521a.proto getFrequencyStart $(PORT)")
+}
+
+record(ao, "$(DEVICE)FreqStart-SP") {
+    field(DESC, "Configure start frequency value")
+    field(PINI, "YES")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(DRVH, "30000000")
+    field(DRVL, "0.000001")
+    field(PREC, "6")
+    field(OUT, "@agilent33521a.proto setFrequencyStart $(PORT)")
+    field(FLNK, "$(DEVICE)FreqStart-RB")
+}
+
+record(ai, "$(DEVICE)FreqStop-RB") {
+    field(DESC, "Read configured stop frequency")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(PREC, "6")
+    field(INP, "@agilent33521a.proto getFrequencyStop $(PORT)")
+}
+
+record(ao, "$(DEVICE)FreqStop-SP") {
+    field(DESC, "Configure stop frequency value")
+    field(PINI, "YES")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(DRVH, "30000000")
+    field(DRVL, "0.000001")
+    field(PREC, "6")
+    field(OUT, "@agilent33521a.proto setFrequencyStop $(PORT)")
+    field(FLNK, "$(DEVICE)FreqStop-RB")
+}
+
+record(ai, "$(DEVICE)SweepTime-RB") {
+    field(DESC, "Read configured sweep time")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(PREC, "3")
+    field(INP, "@agilent33521a.proto getSweepTime $(PORT)")
+}
+
+record(ao, "$(DEVICE)SweepTime-SP") {
+    field(DESC, "Configure sweep time value")
+    field(PINI, "YES")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(DRVH, "250000")
+    field(DRVL, "0.001")
+    field(PREC, "3")
+    field(OUT, "@agilent33521a.proto setSweepTime $(PORT)")
+    field(FLNK, "$(DEVICE)SweepTime-RB")
+}
+
+record(ai, "$(DEVICE)SweepHTime-RB") {
+    field(DESC, "Read configured sweep hold time")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(PREC, "3")
+    field(INP, "@agilent33521a.proto getSweepHTime $(PORT)")
+}
+
+record(ao, "$(DEVICE)SweepHTime-SP") {
+    field(DESC, "Configure sweep hold time value")
+    field(PINI, "YES")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(DRVH, "3600")
+    field(DRVL, "0.001")
+    field(PREC, "3")
+    field(OUT, "@agilent33521a.proto setSweepHTime $(PORT)")
+    field(FLNK, "$(DEVICE)SweepHTime-RB")
+}
+
+record(ai, "$(DEVICE)SweepRTime-RB") {
+    field(DESC, "Read configured sweep return time")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(PREC, "3")
+    field(INP, "@agilent33521a.proto getSweepRTime $(PORT)")
+}
+
+record(ao, "$(DEVICE)SweepRTime-SP") {
+    field(DESC, "Configure sweep return time value")
+    field(PINI, "YES")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(DRVH, "3600")
+    field(DRVL, "0.001")
+    field(PREC, "3")
+    field(OUT, "@agilent33521a.proto setSweepRTime $(PORT)")
+    field(FLNK, "$(DEVICE)SweepRTime-RB")
+}
+
+record(bo, "$(DEVICE)SweepState-Sel") {
+    field(DESC, "Set sweep state")
+    field(PINI, "YES")
+    field(ZNAM, "OFF")
+    field(ONAM, "ON")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto setSweepState $(PORT)")
+    field(FLNK, "$(DEVICE)SweepState-Sts")
+}
+
+record(bi, "$(DEVICE)SweepState-Sts") {
+    field(DESC, "Read sweep state")
+    field(ZNAM, "OFF")
+    field(ONAM, "ON")
+    field(DTYP, "stream")
+    field(INP, "@agilent33521a.proto getSweepState $(PORT)")
+}
+
+record(mbbi, "$(DEVICE)SweepSpacing-Sts") {
+    field(DESC, "Read current sweep spacing")
+    field(ZRST, "LIN")
+    field(ONST, "LOG")
+    field(DTYP, "stream")
+    field(INP, "@agilent33521a.proto getSweepSpacing $(PORT)")
+}
+
+record(mbbo, "$(DEVICE)SweepSpacing-Sel") {
+    field(DESC, "Select sweep spacing")
+    field(PINI, "YES")
+    field(ZRST, "LIN")
+    field(ONST, "LOG")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto setSweepSpacing $(PORT)")
+    field(FLNK, "$(DEVICE)SweepSpacing-Sts")
+}
+
+record(ai, "$(DEVICE)Ampl-RB") {
+    field(DESC, "Read configured amplitude")
+    field(EGU, "V")
+    field(DTYP, "stream")
+    field(PREC, "3")
+    field(INP, "@agilent33521a.proto getAmplitude $(PORT)")
+}
+
+record(ao, "$(DEVICE)Ampl-SP") {
+    field(DESC, "Configure amplitude value")
+    field(PINI, "YES")
+    field(EGU, "V")
+    field(DTYP, "stream")
+    field(DRVH, "10")    # For 50 ohm, range is -5V to 5V
+    field(DRVL, "-10")
+    field(PREC, "3")
+    field(OUT, "@agilent33521a.proto setAmplitude $(PORT)")
+    field(FLNK, "$(DEVICE)Ampl-RB")
+}
+
+record(ai, "$(DEVICE)Offset-RB") {
+    field(DESC, "Read configured DC offset")
+    field(EGU, "V")
+    field(DTYP, "stream")
+    field(PREC, "3")
+    field(INP, "@agilent33521a.proto getOffset $(PORT)")
+}
+
+record(ao, "$(DEVICE)Offset-SP") {
+    field(DESC, "Configure DC offset")
+    field(PINI, "YES")
+    field(EGU, "V")
+    field(DTYP, "stream")
+    field(DRVH, "10")    # For 50 ohm, range is -5V to 5V
+    field(DRVL, "-10")
+    field(PREC, "3")
+    field(OUT, "@agilent33521a.proto setOffset $(PORT)")
+    field(FLNK, "$(DEVICE)Offset-RB")
+}
+
+record(ai, "$(DEVICE)Phs-RB") {
+    field(DESC, "Read configured phase")
+    field(EGU, "degrees")
+    field(DTYP, "stream")
+    field(PREC, "3")
+    field(INP, "@agilent33521a.proto getPhase $(PORT)")
+}
+
+record(ao, "$(DEVICE)Phs-SP") {
+    field(DESC, "Configure phase")
+    field(PINI, "YES")
+    field(EGU, "degrees")
+    field(DTYP, "stream")
+    field(DRVH, "360")
+    field(DRVL, "-360")
+    field(PREC, "3")
+    field(OUT, "@agilent33521a.proto setPhase $(PORT)")
+    field(FLNK, "$(DEVICE)Phs-RB")
+}
+
+record(ai, "$(DEVICE)SquareDutyCycle-RB") {
+    field(DESC, "Read configured square wave duty cycle")
+    field(EGU, "%")
+    field(DTYP, "stream")
+    field(PREC, "2")
+    field(INP, "@agilent33521a.proto getSquareDutyCycle $(PORT)")
+}
+
+record(ao, "$(DEVICE)SquareDutyCycle-SP") {
+    field(DESC, "Configure square wave duty cycle")
+    field(PINI, "YES")
+    field(EGU, "%")
+    field(DTYP, "stream")
+    field(DRVH, "99.99")    # Limits become more restrict as frequency increases
+    field(DRVL, "0.01")
+    field(PREC, "2")
+    field(OUT, "@agilent33521a.proto setSquareDutyCycle $(PORT)")
+    field(FLNK, "$(DEVICE)SquareDutyCycle-RB")
+}
+
+record(ai, "$(DEVICE)RmpSymmetry-RB") {
+    field(DESC, "Read configured ramp function symmetry")
+    field(EGU, "%")
+    field(DTYP, "stream")
+    field(PREC, "2")
+    field(INP, "@agilent33521a.proto getRampSymmetry $(PORT)")
+}
+
+record(ao, "$(DEVICE)RmpSymmetry-SP") {
+    field(DESC, "Configure ramp function symmetry")
+    field(PINI, "YES")
+    field(EGU, "%")
+    field(DTYP, "stream")
+    field(DRVH, "100")
+    field(DRVL, "0")
+    field(PREC, "2")
+    field(OUT, "@agilent33521a.proto setRampSymmetry $(PORT)")
+    field(FLNK, "$(DEVICE)RmpSymmetry-RB")
+}
+
+record(ai, "$(DEVICE)PulseWidth-RB") {
+    field(DESC, "Read configured pulse width")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(PREC, "9")
+    field(INP, "@agilent33521a.proto getPulseWidth $(PORT)")
+}
+
+record(ao, "$(DEVICE)PulseWidth-SP") {
+    field(DESC, "Configure pulse width")
+    field(PINI, "YES")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(DRVH, "1000000")    # Depends on period used
+    field(DRVL, "0.000000016")
+    field(PREC, "9")
+    field(OUT, "@agilent33521a.proto setPulseWidth $(PORT)")
+    field(FLNK, "$(DEVICE)PulseWidth-RB")
+}
+
+record(ai, "$(DEVICE)PulseLeadingEdge-RB") {
+    field(DESC, "Read configured leading edge time")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(PREC, "10")
+    field(INP, "@agilent33521a.proto getPulseLeadingEdge $(PORT)")
+}
+
+record(ao, "$(DEVICE)PulseLeadingEdge-SP") {
+    field(DESC, "Configure pulse leading edge time")
+    field(PINI, "YES")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(DRVH, "0.000001")    # Depends on pulse width and period
+    field(DRVL, "0.0000000084")
+    field(PREC, "10")
+    field(OUT, "@agilent33521a.proto setPulseLeadingEdge $(PORT)")
+    field(FLNK, "$(DEVICE)PulseLeadingEdge-RB")
+}
+
+record(ai, "$(DEVICE)PulseTrailingEdge-RB") {
+    field(DESC, "Read configured trailing edge time")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(PREC, "10")
+    field(INP, "@agilent33521a.proto getPulseTrailingEdge $(PORT)")
+}
+
+record(ao, "$(DEVICE)PulseTrailingEdge-SP") {
+    field(DESC, "Configure pulse trailing edge time")
+    field(PINI, "YES")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(DRVH, "0.000001")    # Depends on pulse width and period
+    field(DRVL, "0.0000000084")
+    field(PREC, "10")
+    field(OUT, "@agilent33521a.proto setPulseTrailingEdge $(PORT)")
+    field(FLNK, "$(DEVICE)PulseTrailingEdge-RB")
+}
+
+record(ai, "$(DEVICE)PRBSBitRate-RB") {
+    field(DESC, "Read configured PRBS bit rate")
+    field(EGU, "bps")
+    field(DTYP, "stream")
+    field(PREC, "3")
+    field(INP, "@agilent33521a.proto getPrbsBitRate $(PORT)")
+}
+
+record(ao, "$(DEVICE)PRBSBitRate-SP") {
+    field(DESC, "Configure PRBS bit rate")
+    field(PINI, "YES")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(DRVH, "50000000")
+    field(DRVL, "0.001")
+    field(PREC, "3")
+    field(OUT, "@agilent33521a.proto setPrbsBitRate $(PORT)")
+    field(FLNK, "$(DEVICE)PRBSBitRate-RB")
+}
+
+record(ai, "$(DEVICE)PRBSEdgeTime-RB") {
+    field(DESC, "Read configured PRBS edge time")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(PREC, "10")
+    field(INP, "@agilent33521a.proto getPrbsEdgeTime $(PORT)")
+}
+
+record(ao, "$(DEVICE)PRBSEdgeTime-SP") {
+    field(DESC, "Configure PRBS edge time")
+    field(PINI, "YES")
+    field(EGU, "s")
+    field(DTYP, "stream")
+    field(DRVH, "0.000001")    # Depends on pulse width and period
+    field(DRVL, "0.0000000084")
+    field(PREC, "10")
+    field(OUT, "@agilent33521a.proto setPrbsEdgeTime $(PORT)")
+    field(FLNK, "$(DEVICE)PRBSEdgeTime-RB")
+}
+
+record(mbbi, "$(DEVICE)PRBSSeqType-Sts") {
+    field(DESC, "Read current PRBS sequence type")
+    field(ZRST, "PN7")
+    field(ONST, "PN9")
+    field(TWST, "PN11")
+    field(THST, "PN15")
+    field(FRST, "PN20")
+    field(FVST, "PN23")
+    field(DTYP, "stream")
+    field(INP, "@agilent33521a.proto getPrbsSequenceType $(PORT)")
+}
+
+record(mbbo, "$(DEVICE)PRBSSeqType-Sel") {
+    field(DESC, "Select PRBS sequence type")
+    field(PINI, "YES")
+    field(ZRST, "PN7")
+    field(ONST, "PN9")
+    field(TWST, "PN11")
+    field(THST, "PN15")
+    field(FRST, "PN20")
+    field(FVST, "PN23")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto setPrbsSequenceType $(PORT)")
+    field(FLNK, "$(DEVICE)PRBSSeqType-Sts")
+}
+
+record(ai, "$(DEVICE)NoiseBw-RB") {
+    field(DESC, "Read configured noise function bandwidth")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(PREC, "3")
+    field(INP, "@agilent33521a.proto getNoiseBandwidth $(PORT)")
+}
+
+record(ao, "$(DEVICE)NoiseBw-SP") {
+    field(DESC, "Configure noise function bandwidth")
+    field(PINI, "YES")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(DRVH, "30000000")
+    field(DRVL, "0.001")
+    field(PREC, "3")
+    field(OUT, "@agilent33521a.proto setNoiseBandwidth $(PORT)")
+    field(FLNK, "$(DEVICE)NoiseBw-RB")
+}
+
+record(ai, "$(DEVICE)ArbitrarySplRate-RB") {
+    field(DESC, "Read sample rate for arbitrary waveform")
+    field(EGU, "Sa/s")
+    field(DTYP, "stream")
+    field(PREC, "6")
+    field(INP, "@agilent33521a.proto getArbitraryWaveformSampleRate $(PORT)")
+}
+
+record(ao, "$(DEVICE)ArbitrarySplRate-SP") {
+    field(DESC, "Set sample rate for arbitrary waveform")
+    field(PINI, "YES")
+    field(EGU, "Sa/s")
+    field(DTYP, "stream")
+    field(DRVH, "250000000")
+    field(DRVL, "0.000001")
+    field(PREC, "6")
+    field(OUT, "@agilent33521a.proto setArbitraryWaveformSampleRate $(PORT)")
+    field(FLNK, "$(DEVICE)ArbitrarySplRate-RB")
+}
+
+record(stringin, "$(DEVICE)ArbitraryWfmFile-RB") {
+    field(DESC, "Read arbitrary waveform file path")
+    field(DTYP, "stream")
+    field(INP, "@agilent33521a.proto getArbitraryWaveformFile $(PORT)")
+}
+
+# Loads files stored in EEPROM or EXT. MEM. for them to be used. 
+# For full paths, single quotes are needed in caput command. Path backslashes need to be escaped:
+# Example: caput <PV> 'INT:\\BUILTIN\\CARDIAC.arb' would make this arb available for usage.
+record(stringout, "$(DEVICE)ArbitraryLoadWfmFile-Cmd") {
+    field(DESC, "Load arbitrary waveform file into memory")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto loadArbitraryWaveformFile $(PORT)")
+}
+
+record(stringout, "$(DEVICE)ArbitraryWfmFile-SP") {
+    field(DESC, "Select arbitrary waveform file from path")
+    field(PINI, "YES")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto setArbitraryWaveformFile $(PORT)")
+    field(FLNK, "$(DEVICE)ArbitraryWfmFile-RB")
+}
+
+# For this PV, the expected usage is "caput <PV> <numberOfPoints+1> <filename> <value1> <value2> <value3> ..."
+# The protocol file will send data in a comma separated list, as specified from the device's manual
+record(waveform, "$(DEVICE)ArbitraryLoadWfmData-Cmd") {
+    field(DESC, "Load arbitrary waveform data from array")
+    field(NELM, 4096)
+    field(FTVL, "STRING")
+    field(DTYP, "stream")
+    field(INP, "@agilent33521a.proto loadArbitraryWaveformData $(PORT)")
+}
+
+# For this PV, the full path to be stored need to be provided: "caput <PV> 'INT:\\mywfm.arb'"
+record(stringout, "$(DEVICE)ArbitraryStoreWfmFile-Cmd") {
+    field(DESC, "Store wfm into non-volat mem")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto storeArbitraryWaveformFile $(PORT)")
+}
+
+record(bo, "$(DEVICE)ClearMemory-Cmd") {
+    field(DESC, "Clear volatile memory")
+    field(ZNAM, "NOW")
+    field(DTYP, "stream")
+    field(OUT, "@agilent33521a.proto clearMemory $(PORT)")
+    field(FLNK, "$(DEVICE)ArbitraryWfmFile-RB")
+}
+
+######################################################################
+# Save
+# Desc: Save '-Sel' and '-SP' PV values.
+
+record(bo, "$(DEVICE)Save-Cmd"){
+  field(DESC, "Save PV values cmd")
+  field(ZNAM, "OFF")
+  field(ONAM, "ON")
+  field(HIGH, "1")
+  field(FLNK, "$(DEVICE)SaveTrg")
+}
+
+# This PV is monitored by autosave
+record(calc, "$(DEVICE)SaveTrg"){
+  field(ASG, "Reserved")
+  field(DESC, "Save PV values trigger")
+  field(INPA, "$(DEVICE)Save-Cmd.VAL")
+  field(CALC, "A=1?!VAL:VAL")
+  field(VAL, "0")
+}

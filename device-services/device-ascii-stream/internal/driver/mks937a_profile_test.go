@@ -286,7 +286,7 @@ func (m *mockMKS937A) handle(cmd string) string {
 
 func loadMKS937AProfile(t *testing.T) models.DeviceProfile {
 	t.Helper()
-	profilePath := filepath.Join("..", "..", "..", "..", "config-sync", "profiles", "mks-937a.yaml")
+	profilePath := filepath.Join("..", "..", "..", "..", "dev", "profiles", "mks-937a.yaml")
 	raw, err := os.ReadFile(profilePath)
 	if err != nil {
 		t.Fatalf("read %s: %v", profilePath, err)

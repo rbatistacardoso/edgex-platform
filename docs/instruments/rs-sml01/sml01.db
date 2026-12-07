@@ -1,0 +1,135 @@
+##################################################
+# DB file for SML01 main commands
+##################################################
+# Macros 
+# DEVICE = Device name (PV prefix)
+# PORT = Communication bus ID
+##################################################
+
+# Device identification
+record(stringin, "$(DEVICE)IDN-Cte") {
+    field(DESC, "Device identification")
+    field(INP, "@sml01.proto getID $(PORT)")
+    field(DTYP, "stream")
+    field(PINI, "YES")
+}
+
+# Reset device
+record(bo, "$(DEVICE)Reset-Cmd") {
+    field(DESC, "Reset to default state")
+    field(OUT, "@sml01.proto resetDevice $(PORT)")
+    field(DTYP, "stream")
+}
+
+# AM Depth Setpoint (%)
+record(ao, "$(DEVICE)Depth-SP") {
+    field(DESC, "AM depth setpoint")
+    field(OUT, "@sml01.proto setDepth $(PORT)")
+    field(EGU, "%")
+    field(DTYP, "stream")
+    field(FLNK, "$(DEVICE)Depth-RB")
+}
+
+# AM Depht Readback (%)
+record(ai, "$(DEVICE)Depth-RB") {
+    field(DESC, "AM depth setpoint")
+    field(INP, "@sml01.proto getDepth $(PORT)")
+    field(EGU, "%")
+    field(DTYP, "stream")
+    field(PINI, "YES")
+}
+
+# AM Frequency Setpoint - {XeY} (Hz)
+# X - Value | Y - Power of 10
+record(ao, "$(DEVICE)Frequency-SP") {
+    field(DESC, "AM frequency setpoint")
+    field(OUT, "@sml01.proto setFreq $(PORT)")
+    field(EGU, "Hz")
+    field(DTYP, "stream")
+    field(FLNK, "$(DEVICE)Frequency-RB")
+}
+
+# AM Frequency Readback (Hz)
+record(ai, "$(DEVICE)Frequency-RB") {
+    field(DESC, "AM frequency readback")
+    field(INP, "@sml01.proto getFreq $(PORT)")
+    field(DTYP, "stream")
+    field(EGU, "Hz")
+    field(PINI, "YES")
+}
+
+# AM Frequency State Selection {ON|OFF}
+record(bo, "$(DEVICE)FreqEnbl-Sel") {
+    field(DESC, "AM state selection")
+    field(OUT, "@sml01.proto setAMState $(PORT)")
+    field(DTYP, "stream")
+    field(ZNAM, "OFF")
+    field(ONAM, "ON")
+    field(FLNK, "$(DEVICE)FreqEnbl-Sts")
+}
+
+# AM Frequency State Status {ON|OFF}
+record(bi, "$(DEVICE)FreqEnbl-Sts") {
+    field(DESC, "AM state selection")
+    field(INP, "@sml01.proto getAMState $(PORT)")
+    field(DTYP, "stream")
+    field(ZNAM, "OFF")
+    field(ONAM, "ON")
+    field(PINI, "YES")
+}
+
+# Power Amplitude Setpoint (dBm)
+record(ao, "$(DEVICE)RFLvl-SP") {
+    field(DESC, "RF level setpoint")
+    field(OUT, "@sml01.proto setPwrAmp $(PORT)")
+    field(DTYP, "stream")
+    field(EGU, "dBm")
+    field(FLNK, "$(DEVICE)PwrAmplitude-RB")
+}
+
+# Power Amplitude Readback (dBm)
+record(ai, "$(DEVICE)RFLvl-RB") {
+    field(DESC, "RF level readback")
+    field(INP, "@sml01.proto getPwrAmp $(PORT)")
+    field(DTYP, "stream")
+    field(EGU, "dBm")
+    field(PINI, "YES")
+}
+
+# Power Limit Setpoint (dBm)
+record(ao, "$(DEVICE)GeneralPwrLimit-SP") {
+    field(DESC, "Set limit of max RF level")
+    field(OUT, "@sml01.proto setPwrLimit $(PORT)")
+    field(DTYP, "stream")
+    field(EGU, "dBm")
+    field(FLNK, "$(DEVICE)GeneralPwrLimit-RB")
+}
+
+# Power Limit Readback (dBm)
+record(ai, "$(DEVICE)GeneralPwrLimit-RB") {
+    field(DESC, "Get limit of max RF level")
+    field(INP, "@sml01.proto getPwrLimit $(PORT)")
+    field(DTYP, "stream")
+    field(EGU, "dBm")
+    field(PINI, "YES")
+}
+
+# Power State Selection {ON|OFF}
+record(bo, "$(DEVICE)OutputEnbl-Sel") {
+    field(DESC, "Enable/Disable RF output")
+    field(OUT, "@sml01.proto setPwrState $(PORT)")
+    field(DTYP, "stream")
+    field(ZNAM, "OFF")
+    field(ONAM, "ON")
+    field(FLNK, "$(DEVICE)OutputEnbl-Sts")
+}
+
+# Power State Status {ON|OFF}
+record(bi, "$(DEVICE)OutputEnbl-Sts") {
+    field(DESC, "RF output status")
+    field(INP, "@sml01.proto getPwrState $(PORT)")
+    field(DTYP, "stream")
+    field(ZNAM, "OFF")
+    field(ONAM, "ON")
+    field(PINI, "YES")
+}

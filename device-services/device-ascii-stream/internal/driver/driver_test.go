@@ -3,6 +3,7 @@ package driver
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"strings"
@@ -80,6 +81,58 @@ func startMockASCIIServer(t *testing.T, dropFirstWrite bool) (string, string, *a
 		t.Fatalf("split host/port: %v", err)
 	}
 	return host, port, &connCount
+}
+
+func TestSemicolonFFExchange(t *testing.T) {
+	term, err := resolveTerminator("SEMICOLON_FF")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, instrument := net.Pipe()
+	defer client.Close()
+	defer instrument.Close()
+	tc := tcpClient{conn: client, reader: bufio.NewReader(client), cfg: asciiConfig{Terminator: term, TimeoutMs: 1000}}
+	wire := make(chan string, 1)
+	go func() {
+		cmd := make([]byte, len("SET OFF;FF"))
+		_, err := io.ReadFull(instrument, cmd)
+		wire <- string(cmd)
+		if err == nil {
+			for _, chunk := range []string{"OFF;F?;", "F", "Fnext;FF"} {
+				if _, err := io.WriteString(instrument, chunk); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	if got, err := tc.exchange("SET OFF"); err != nil || got != "OFF;F?" {
+		t.Fatalf("first reply = %q, %v", got, err)
+	}
+	if got := <-wire; got != "SET OFF;FF" {
+		t.Fatalf("command on wire = %q", got)
+	}
+	if got, err := readLineWithTerm(tc.reader, term); err != nil || got != "next" {
+		t.Fatalf("buffered reply = %q, %v", got, err)
+	}
+}
+
+func TestSemicolonFFRejectsWriteDelimiter(t *testing.T) {
+	d := NewDriver()
+	protocols := map[string]models.ProtocolProperties{protocolName: {"Host": "localhost", "Port": 1, "Terminator": "SEMICOLON_FF"}}
+	for _, tc := range []struct{ value, template, wantErr string }{
+		{"OFF;FFNEXT", "SET", "write value contains"},
+		{"FF", "SET;{value}", "rendered write command contains"},
+	} {
+		cv, err := dsModels.NewCommandValue("Mode", common.ValueTypeString, tc.value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := dsModels.CommandRequest{DeviceResourceName: "Mode", Type: common.ValueTypeString, Attributes: map[string]any{"writeTemplate": tc.template}}
+		err = d.HandleWriteCommands("instrument", protocols, []dsModels.CommandRequest{req}, []*dsModels.CommandValue{cv})
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("template %q: want %q validation error, got %v", tc.template, tc.wantErr, err)
+		}
+	}
 }
 
 func TestASCIIReadWriteAndAck(t *testing.T) {

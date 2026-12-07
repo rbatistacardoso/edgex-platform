@@ -24,6 +24,7 @@ const (
 	protocolName             = "ascii-tcp"
 	defaultTimeoutMs         = 2000
 	defaultTerminator        = "CRLF"
+	semicolonFF              = ";FF"
 	defaultReconnectInterval = 5 * time.Second
 	tcpKeepAliveInterval     = 15 * time.Second
 )
@@ -31,7 +32,7 @@ const (
 type asciiConfig struct {
 	Host       string
 	Port       int
-	Terminator string // "\r\n", "\n", or "\r"
+	Terminator string // Wire bytes, not the configuration enum.
 	TimeoutMs  int
 }
 
@@ -272,14 +273,14 @@ func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]mod
 		if err != nil {
 			return fmt.Errorf("resource %q extract write value: %w", req.DeviceResourceName, err)
 		}
-		if strings.ContainsAny(valStr, "\r\n") {
+		if containsWriteTerminator(valStr, cfg.Terminator) {
 			return fmt.Errorf("resource %q write value contains illegal line terminator character", req.DeviceResourceName)
 		}
 		rendered, err := d.renderWriteTemplate(tplStr, val, valStr)
 		if err != nil {
 			return fmt.Errorf("resource %q render writeTemplate %q: %w", req.DeviceResourceName, tplStr, err)
 		}
-		if strings.ContainsAny(rendered, "\r\n") {
+		if containsWriteTerminator(rendered, cfg.Terminator) {
 			return fmt.Errorf("resource %q rendered write command contains illegal line terminator character", req.DeviceResourceName)
 		}
 		var ackRe *regexp.Regexp
@@ -637,7 +638,24 @@ func isTimeoutErr(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
+func containsWriteTerminator(s, term string) bool {
+	return strings.ContainsAny(s, "\r\n") || strings.Contains(s, term)
+}
+
 func readLineWithTerm(r *bufio.Reader, term string) (string, error) {
+	if term == semicolonFF {
+		var frame strings.Builder
+		for {
+			b, err := r.ReadByte()
+			if err != nil {
+				return "", err
+			}
+			frame.WriteByte(b)
+			if b == 'F' && strings.HasSuffix(frame.String(), term) {
+				return strings.TrimSuffix(frame.String(), term), nil
+			}
+		}
+	}
 	delim := byte('\n')
 	if term == "\r" {
 		delim = '\r'
@@ -846,8 +864,10 @@ func resolveTerminator(enumVal string) (string, error) {
 		return "\n", nil
 	case "CR":
 		return "\r", nil
+	case "SEMICOLON_FF":
+		return semicolonFF, nil
 	default:
-		return "", fmt.Errorf("invalid Terminator %q (must be CRLF, LF, or CR)", enumVal)
+		return "", fmt.Errorf("invalid Terminator %q (must be CRLF, LF, CR, or SEMICOLON_FF)", enumVal)
 	}
 }
 

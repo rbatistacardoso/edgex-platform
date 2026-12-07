@@ -16,7 +16,7 @@ deployed by `edgex-fleet-config`. Decisions: [docs/adr/](docs/adr/README.md).
 - `simulators/`: Modbus TCP, EtherNet/IP and ASCII simulators.
 
 - [TimescaleDB exporter](app-services/app-timescale-export/README.md)
-- [Wiki em português](docs/README.md) e [catálogo de perfis](dev/profiles/)
+- [Wiki em português](docs/README.md) e [catálogo de perfis](dev/profiles/), incluindo MKS 937A e 937B, R&S SML01 e Keysight 33521A.
 
 ## Develop
 

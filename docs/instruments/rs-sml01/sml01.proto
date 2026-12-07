@@ -1,0 +1,55 @@
+##################################################
+# Protocol file for R&S SML01 Signal Generator
+##################################################
+
+##################################################
+# General Settings
+##################################################
+Terminator = CR LF;
+locktimeout  = 1500;
+replytimeout = 2000;
+readtimeout  = 2000;
+ExtraInput = Ignore;
+
+##################################################
+################ GENERAL COMMANDS ################
+# Set AM to 100%
+# Switch AM OFF
+# Switch RF Output OFF
+@init {
+    out ":AM:STAT OFF";
+    out ":POW:ALC:STAT OFF";
+}
+
+# Identification
+getID { out "*IDN?"; in "%s"; }
+
+# Reset Device
+resetDevice { out "*RST;*CLS"; }
+
+#################### AM SETUP ####################
+# AM Frequency Depth {%f} %
+setDepth { out ":AM:DEPT %f"; }
+getDepth { out ":AM:DEPT?"; in "%f"; }
+
+# Frequency Value {%f -> (XeY)} Hz
+# X - Value | Y - Power of 10
+setFreq { out ":SOUR:FREQ %f"; }
+getFreq { out ":SOUR:FREQ?"; in "%f"; }
+
+# AM Frequency State {ON|OFF}
+setAMState { out ":AM:STAT %d"; }
+getAMState { out ":AM:STAT?"; in "%d"; }
+
+################## POWER SETUP ###################
+# Power Amplitude {%f} dBm
+setPwrAmp { out ":POW:LEV:IMM %f"; }
+getPwrAmp { out ":POW:LEV:IMM?"; in "%f"; }
+
+# Power Limit {%f} dBm
+setPwrLimit { out ":POW:LIM:AMP %f"; }
+getPwrLimit { out ":POW:LIM:AMP?"; in "%f" }
+
+# Power State {ON|OFF}
+setPwrState { out ":POW:ALC:STAT %d"; }
+getPwrState { out ":POW:ALC:STAT?"; in "%d"; }

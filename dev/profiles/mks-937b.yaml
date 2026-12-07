@@ -1,0 +1,73 @@
+name: "MKS-937B-Profile"
+manufacturer: "MKS Instruments"
+model: "937B"
+description: "Pressure and sensor status in native 937B command mode via a transparent serial-to-TCP converter"
+labels: ["ascii-tcp", "vacuum", "mks-937b"]
+
+# 937B Controller Instruction Manual, sections 9.2, 9.3 and 9.9.
+# Factory address 253 (not broadcast). For another address, change both
+# command and ACK prefixes together. SEMICOLON_FF adds/removes the wire suffix.
+# PRZ returns six space-separated values, including status tokens such as
+# OFF, NO_GAUGE or LO<E-11. One shared readCommand samples all six together.
+deviceResources:
+  - name: "Channel1Pressure"
+    attributes:
+      readCommand: "@253PRZ?"
+      readRegex: '^@253ACK([^ ;]+)(?: +[^ ;]+){5}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel2Pressure"
+    attributes:
+      readCommand: "@253PRZ?"
+      readRegex: '^@253ACK[^ ;]+ +([^ ;]+)(?: +[^ ;]+){4}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel3Pressure"
+    attributes:
+      readCommand: "@253PRZ?"
+      readRegex: '^@253ACK(?:[^ ;]+ +){2}([^ ;]+)(?: +[^ ;]+){3}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel4Pressure"
+    attributes:
+      readCommand: "@253PRZ?"
+      readRegex: '^@253ACK(?:[^ ;]+ +){3}([^ ;]+)(?: +[^ ;]+){2}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel5Pressure"
+    attributes:
+      readCommand: "@253PRZ?"
+      readRegex: '^@253ACK(?:[^ ;]+ +){4}([^ ;]+) +[^ ;]+$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel6Pressure"
+    attributes:
+      readCommand: "@253PRZ?"
+      readRegex: '^@253ACK(?:[^ ;]+ +){5}([^ ;]+)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "PressureUnit"
+    attributes:
+      readCommand: "@253U?"
+      readRegex: '^@253ACK(?i:(Torr|MBAR|PASCAL|Micron))$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+deviceCommands:
+  - name: "AllPressures"
+    readWrite: "R"
+    resourceOperations:
+      - deviceResource: "Channel1Pressure"
+      - deviceResource: "Channel2Pressure"
+      - deviceResource: "Channel3Pressure"
+      - deviceResource: "Channel4Pressure"
+      - deviceResource: "Channel5Pressure"
+      - deviceResource: "Channel6Pressure"
+      - deviceResource: "PressureUnit"

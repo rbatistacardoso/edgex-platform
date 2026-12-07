@@ -20,38 +20,38 @@ import (
 )
 
 type mockMKS937A struct {
-	mu              sync.Mutex
-	pressures       [5]string
-	combos          [2]string
-	relaySP         [5]string
-	proSP           map[int]string
-	ctlSP           map[int]string
-	sen             map[int]string
-	relayEnabled    [5]bool
-	relayStates     string
-	ccFirstAttempt  map[int]bool
-	ccEnabled       map[int]bool
-	filEnabled      map[int]bool
-	degasState      [2]byte
-	atmCal          [4]byte
-	zeroCal         [4]byte
-	ecur            map[int]string
-	autra           map[int]string
-	conv            map[int]string
-	autz            map[int]string
-	head            map[int]string
-	controlCfg      string
-	delay           string
-	freq            string
-	unit            string
-	frontLocked     bool
-	calLocked       bool
-	comLocked       bool
-	rs485Delay      string
-	gaugesResp      string
-	verResp         string
-	cmdCounts       map[string]int
-	hwResetCount    int
+	mu             sync.Mutex
+	pressures      [5]string
+	combos         [2]string
+	relaySP        [5]string
+	proSP          map[int]string
+	ctlSP          map[int]string
+	sen            map[int]string
+	relayEnabled   [5]bool
+	relayStates    string
+	ccFirstAttempt map[int]bool
+	ccEnabled      map[int]bool
+	filEnabled     map[int]bool
+	degasState     [2]byte
+	atmCal         [4]byte
+	zeroCal        [4]byte
+	ecur           map[int]string
+	autra          map[int]string
+	conv           map[int]string
+	autz           map[int]string
+	head           map[int]string
+	controlCfg     string
+	delay          string
+	freq           string
+	unit           string
+	frontLocked    bool
+	calLocked      bool
+	comLocked      bool
+	rs485Delay     string
+	gaugesResp     string
+	verResp        string
+	cmdCounts      map[string]int
+	hwResetCount   int
 }
 
 func newMockMKS937A() *mockMKS937A {

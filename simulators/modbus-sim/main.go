@@ -11,10 +11,10 @@ import (
 )
 
 type modbusStore struct {
-	mu           sync.Mutex
-	coils        [16]bool
-	inputRegs    [16]uint16
-	holdingRegs  [16]uint16
+	mu          sync.Mutex
+	coils       [16]bool
+	inputRegs   [16]uint16
+	holdingRegs [16]uint16
 }
 
 func newModbusStore() *modbusStore {

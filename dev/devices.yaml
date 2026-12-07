@@ -1,20 +1,4 @@
 deviceList:
-  - name: "EIP-Single-Tag-01"
-    serviceName: "device-ethernetip"
-    profileName: "EIP-Single-Tag-Profile"
-    description: "Device de teste com uma tag"
-    labels: ["ethernetip"]
-    protocols:
-      ethernetip:                     # a chave tem de ser "ethernetip" (protocolName do driver)
-        Host: "ethernetip-sim"        # hostname na rede do docker
-        Port: "44818"
-        Slot: "0"
-        TimeoutMs: "3000"
-    autoEvents:
-      - interval: "3s"
-        onChange: false
-        sourceName: "ReadCycle"       # ou "CycleCount"
-
   - name: "Sample-Power-Meter"
     serviceName: "device-modbus"
     profileName: "Sample-Power-Meter-Profile"

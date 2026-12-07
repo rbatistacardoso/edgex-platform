@@ -1,0 +1,222 @@
+# mks937a.db
+# Database for an MKS937A Multi-Sensor System
+# Based on Pete Owens - 9/3/04
+#
+# $(DEVICE) PV prefixes passed on startup
+# mks937a: StreamDevice bus
+################################################################################
+# Line Frequency
+record(ai, "$(DEVICE)Freq-Mon")
+{
+    field(DESC, "Line Frequency")
+    field(DTYP, "stream")
+    field(INP,  "@mks937a.proto freq $(PORT)")
+    field(EGU,  "Hz")
+    field(PREC, "0")
+    field(HOPR, "50")
+    field(LOPR, "60")
+}
+################################################################################
+# Pressure Unit
+record(stringin, "$(DEVICE)EGU-Mon")
+{
+    field(DESC, "Pressure Unit")
+    field(DTYP, "stream")
+    field(INP,  "@mks937a.proto unit $(PORT)")
+    field(SCAN, "10 second")
+}
+################################################################################
+# Controller Version
+record(ai, "$(DEVICE)CTLV-Mon")
+{
+    field(DESC, "Controller Version")
+    field(DTYP, "stream")
+    field(INP,  "@mks937a.proto ctlv $(PORT)")
+    field(PREC, "2")
+}
+################################################################################
+# Communications Module Version
+record(ai, "$(DEVICE)COMV-Mon")
+{
+    field(DESC, "Communications Version")
+    field(DTYP, "stream")
+    field(INP,  "@mks937a.proto comv $(PORT)")
+    field(SCAN, "10 second")
+    field(PREC, "2")
+}
+################################################################################
+# Communication status
+# receives 1 in case of replytimeout on other records (see .proto)
+record(bi, "$(DEVICE)ComStatusAux")
+{
+    field(DESC, "Communications Status")
+    field(DTYP, "stream")
+    field(INP,  "@mks937a.proto comstatus($(DEVICE)) $(PORT)")
+    field(SCAN, "2 second")
+    field(FLNK, "$(DEVICE)ComStatus-Mon")
+}
+
+record(bo, "$(DEVICE)ComStatus-Mon")
+{
+    field(DESC, "Communications Status")
+    field(ZNAM, "Disconnected")
+    field(ONAM, "Connected")
+}
+################################################################################
+# Module in Slot CC
+record(mbbi, "$(DEVICE)ModuleTypeCC-Mon")
+{
+    field(DESC, "Slot CC module type")
+    field(DTYP, "stream")
+    field(INP,  "@mks937a.proto modcc $(PORT)")
+    field(SCAN, "10 second")
+    field(ZRST, "Hot Cathode")
+    field(ONST, "Cold Cathode")
+    field(TWST, "Dual Pirani")
+    field(THST, "Dual Cnv Pirani")
+    field(FRST, "Dual Thermocpl")
+    field(FVST, "Dual Cap Manmtr")
+    field(SXST, "Sngl Pirani")
+    field(SVST, "Sngl Cnv Pirani")
+    field(EIST, "Sngl Thrmcpl")
+    field(NIST, "Sngl Cap Manmtr")
+    field(TEST, "No Module")
+    field(ELST, "Wrong Module")
+    field(UNSV, "MAJOR")
+    field(ZRSV, "NO_ALARM")
+    field(ONSV, "NO_ALARM")
+    field(TWSV, "NO_ALARM")
+    field(THSV, "NO_ALARM")
+    field(FRSV, "NO_ALARM")
+    field(FVSV, "NO_ALARM")
+    field(SXSV, "NO_ALARM")
+    field(SVSV, "NO_ALARM")
+    field(EISV, "NO_ALARM")
+    field(NISV, "NO_ALARM")
+    field(TESV, "NO_ALARM")
+    field(ELSV, "MAJOR")
+}
+################################################################################
+# Module in Slot A
+record(mbbi, "$(DEVICE)ModuleTypeA-Mon")
+{
+    field(DESC, "Slot A module type")
+    field(DTYP, "stream")
+    field(INP,  "@mks937a.proto moda $(PORT)")
+    field(SCAN, "10 second")
+    field(ZRST, "Hot Cathode")
+    field(ONST, "Cold Cathode")
+    field(TWST, "Dual Pirani")
+    field(THST, "Dual Cnv Pirani")
+    field(FRST, "Dual Thermocpl")
+    field(FVST, "Dual Cap Manmtr")
+    field(SXST, "Sngl Pirani")
+    field(SVST, "Sngl Cnv Pirani")
+    field(EIST, "Sngl Thrmcpl")
+    field(NIST, "Sngl Cap Manmtr")
+    field(TEST, "No Module")
+    field(ELST, "Wrong Module")
+    field(UNSV, "MAJOR")
+    field(ZRSV, "NO_ALARM")
+    field(ONSV, "NO_ALARM")
+    field(TWSV, "NO_ALARM")
+    field(THSV, "NO_ALARM")
+    field(FRSV, "NO_ALARM")
+    field(FVSV, "NO_ALARM")
+    field(SXSV, "NO_ALARM")
+    field(SVSV, "NO_ALARM")
+    field(EISV, "NO_ALARM")
+    field(NISV, "NO_ALARM")
+    field(TESV, "NO_ALARM")
+    field(ELSV, "MAJOR")
+}
+################################################################################
+# Module in Slot B
+record(mbbi, "$(DEVICE)ModuleTypeB-Mon")
+{
+    field(DESC, "Slot B")
+    field(DTYP, "stream")
+    field(INP,  "@mks937a.proto modb $(PORT)")
+    field(SCAN, "10 second")
+    field(ZRST, "Hot Cathode")
+    field(ONST, "Cold Cathode")
+    field(TWST, "Dual Pirani")
+    field(THST, "Dual Cnv Pirani")
+    field(FRST, "Dual Thermocpl")
+    field(FVST, "Dual Cap Manmtr")
+    field(SXST, "Sngl Pirani")
+    field(SVST, "Sngl Cnv Pirani")
+    field(EIST, "Sngl Thrmcpl")
+    field(NIST, "Sngl Cap Manmtr")
+    field(TEST, "No Module")
+    field(ELST, "Wrong Module")
+    field(UNSV, "MAJOR")
+    field(ZRSV, "NO_ALARM")
+    field(ONSV, "NO_ALARM")
+    field(TWSV, "NO_ALARM")
+    field(THSV, "NO_ALARM")
+    field(FRSV, "NO_ALARM")
+    field(FVSV, "NO_ALARM")
+    field(SXSV, "NO_ALARM")
+    field(SVSV, "NO_ALARM")
+    field(EISV, "NO_ALARM")
+    field(NISV, "NO_ALARM")
+    field(TESV, "NO_ALARM")
+    field(ELSV, "MAJOR")
+}
+################################################################################
+# General Status
+
+record(mbbi, "$(DEVICE)Status$(CHANNEL)-Mon") {
+  field(DTYP, "stream")
+  field(INP, "@mks937a.proto status($(CHANNEL)) $(PORT)")
+  field(DESC, "Status")
+  field(SCAN, "1 second")
+  field(ZRST, "OK")
+  field(ONST, "OK")
+  field(TWST, "Above Range")
+  field(THST, "At Atmosphere")
+  field(FRST, "Low Emission")
+  field(FVST, "Filament Off")
+  field(SXST, "HV Off")
+  field(SVST, "Startup Delay")
+  field(EIST, "Below Range")
+  field(NIST, "Controlled")
+  field(TEST, "Protected State")
+  field(ELST, "No Gauge")
+  field(TVST, "Not Connected")
+  field(TTST, "Wrong Gauge")
+  field(FTST, "Bad Command")
+  field(FFST, "Locked Out")
+  field(UNSV, "MAJOR")
+  field(ZRSV, "NO_ALARM")
+  field(ONSV, "NO_ALARM")
+  field(TWSV, "MINOR")
+  field(THSV, "MINOR")
+  field(FRSV, "MAJOR")
+  field(FVSV, "MAJOR")
+  field(SXSV, "MAJOR")
+  field(SVSV, "MINOR")
+  field(EISV, "NO_ALARM")
+  field(NISV, "MINOR")
+  field(TESV, "MINOR")
+  field(ELSV, "MAJOR")
+  field(TVSV, "MAJOR")
+  field(TTSV, "MAJOR")
+  field(FTSV, "MAJOR")
+  field(FFSV, "MAJOR")
+}
+################################################################################
+# Pressure monitor
+record(ai, "$(DEVICE)Pressure$(CHANNEL)-Mon") {
+  field(DESC, "Pressure")
+  field(DTYP, "stream")
+  field(INP, "@mks937a.proto pressure($(CHANNEL)) $(PORT)")
+  field(SCAN, "1 second")
+  field(EGU, "mbar")
+  field(PREC, "11")
+  field(HOPR, "0.01")
+  field(LOPR, "1.0E-11")
+  field(DISS, "INVALID")
+}
+################################################################################

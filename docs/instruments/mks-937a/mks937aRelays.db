@@ -1,0 +1,77 @@
+# mks937aSetPoints.db
+# Database for an MKS937A Multi-Sensor System
+# Based on Pete Owens - 9/3/04
+# $(DEVICE) Device name (PV prefixes) passed on startup
+# mks937a: StreamDevice bus
+# $(CHANNEL): MKS937A referred channel
+#################################-Relays-###############################
+
+record(ai, "$(DEVICE)Relay$(CHANNEL)-RB") {
+  field(DESC, "Get Relay $(CHANNEL) Setpoint")
+  field(DTYP, "stream")
+  field(INP, "@mks937a.proto getsp($(CHANNEL),RLY) ${PORT}")
+  field(SCAN, "2 second")
+  field(EGU, "mbar")
+  field(PREC, "1")
+}
+
+record(ao, "$(DEVICE)Relay$(CHANNEL)-SP") {
+  field(DESC, "Set Relay $(CHANNEL) Setpoint")
+  field(FLNK, "$(DEVICE)Relay$(CHANNEL)Seq")
+  field(EGU, "mbar")
+  field(PREC, "1")
+  field(DRVH, "$(rlysp_drvh=1.2e-2)")
+  field(DRVL, "$(rlysp_drvl=2.7e-10)")
+  field(PINI, "YES")
+}
+
+record(seq, "$(DEVICE)Relay$(CHANNEL)Seq") {
+  field(DESC, "Sequence Relay $(CHANNEL) Setpoint")
+  field(SELM, "Specified")
+  field(SELL, "$(DEVICE)Relay$(CHANNEL)Enbl-Cmd.RVAL")
+  field(DOL1, "0")
+  field(LNK1, "$(DEVICE)Relay$(CHANNEL)Dsbl-Cmd PP")
+  field(DOL2, "$(DEVICE)Relay$(CHANNEL)-SP")
+  field(LNK2, "$(DEVICE)Relay$(CHANNEL)OutSP PP")
+}
+
+record(ao, "$(DEVICE)Relay$(CHANNEL)OutSP") {
+    field(DESC, "Output Relay Setpoint")
+    field(DTYP, "stream")
+    field(OUT, "@mks937a.proto setsp($(CHANNEL),RLY) ${PORT}")
+}
+
+record(mbbo, "$(DEVICE)Relay$(CHANNEL)Enbl-Cmd") {
+  field(DESC, "Enable Relay Setpoint")
+  field(FLNK, "$(DEVICE)Relay$(CHANNEL)Seq")
+  field(ZRST, "Force On I/L")
+  field(ONST, "I/L Operating")
+  field(ZRVL, "1")
+  field(ONVL, "2")
+  field(ZRSV, "MAJOR")
+  field(ONSV, "NO_ALARM")
+  field(DOL, "1")
+  #field(PINI, "YES")
+}
+
+record(bo, "$(DEVICE)Relay$(CHANNEL)Dsbl-Cmd") {
+    field(DESC, "Disable Relay Setpoint")
+    field(DTYP, "stream")
+    field(OUT, "@mks937a.proto dissp($(CHANNEL),RLY) ${PORT}")
+}
+
+#this PV calls MKS command that returns all five relays status at once.
+#part of PV name ("$(DEVICE)Relay") is passed as parameter to simplify .proto file
+#proto file is responsible for filling out the further PVs with respective relay status
+record(stringin, "$(DEVICE)RelaysSts"){
+    field(DESC, "Triggers relay status reading")
+    field(DTYP, "stream")
+    field(INP, "@mks937a.proto relaysts($(DEVICE)Relay) ${PORT}")
+    field(SCAN, "1 second")
+}
+
+record(bi, "$(DEVICE)Relay$(CHANNEL)Status-Mon"){
+    field(DESC, "Get relay $(CHANNEL) status")
+    field(ZNAM, "Inactive")
+    field(ONAM, "Active")
+}

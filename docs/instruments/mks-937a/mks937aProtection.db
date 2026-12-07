@@ -1,0 +1,78 @@
+# mks937aSetPoints.db
+# Database for an MKS937A Channel Protection System
+# Based on Pete Owens - 9/3/04
+# $(DEVICE) PV prefixes passed on startup
+# $(CHANNEL): MKS937A referred channel
+
+# #################################-Protection-###############################
+
+# Cold Cathode Enable - Only possible with channels 1, 2 and 4
+record(bo, "$(DEVICE)CC$(CHANNEL)Enbl-Cmd") {
+  field(DESC, "Cold Cathode Enable")
+  field(DTYP, "stream")
+  field(OUT, "@mks937a.proto ccenable($(CHANNEL)) $(PORT)")
+  field(FLNK, "$(DEVICE)Status$(CHANNEL)-Mon")
+  field(ZNAM, "Off")
+  field(ONAM, "On")
+}
+
+record(stringin, "$(DEVICE)Protection$(CHANNEL)Str-RB"){
+    field(DESC, "Protection setpoint value RAW")
+    field(INP,  "@mks937a.proto getsp-raw($(CHANNEL),PRO) $(PORT)")
+    field(DTYP, "stream")
+    field(SCAN, "2 second")
+    field(PHAS, "0")
+    field(PINI, "YES")
+    field(FLNK, "$(DEVICE)Protection$(CHANNEL)-RB")
+}
+
+record(ai, "$(DEVICE)Protection$(CHANNEL)-RB"){
+    field(DESC, "Protection setpoint value")
+    field(DTYP, "Soft Channel")
+    field(INP,  "$(DEVICE)Protection$(CHANNEL)Str-RB")
+    field(EGU, "mbar")
+}
+
+record(ao, "$(DEVICE)Protection$(CHANNEL)-SP") {
+  field(DESC, "Set Protection $(CHANNEL) Setpoint")
+  field(FLNK, "$(DEVICE)Protection$(CHANNEL)Seq")
+  field(EGU, "mbar")
+  field(PREC, "1")
+  field(DRVH, "$(prosp_drvh=1.0e-2)")
+  field(DRVL, "$(prosp_drvl=1.0e-5)")
+}
+
+record(seq, "$(DEVICE)Protection$(CHANNEL)Seq") {
+  field(DESC, "Sequence Protection $(CHANNEL) Setpoint")
+  field(SELM, "Specified")
+  field(SELL, "$(DEVICE)Protection$(CHANNEL)Enbl-Cmd.RVAL")
+  field(DOL1, "0")
+  field(LNK1, "$(DEVICE)Protection$(CHANNEL)Dsbl-Cmd PP")
+  field(DOL2, "$(DEVICE)Protection$(CHANNEL)-SP")
+  field(LNK2, "$(DEVICE)Protection$(CHANNEL)OutSP PP")
+}
+
+record(mbbo, "$(DEVICE)Protection$(CHANNEL)Enbl-Cmd") {
+  field(DESC, "Enable Protection Setpoint")
+  field(FLNK, "$(DEVICE)Protection$(CHANNEL)Seq")
+  field(ZRST, "Force On I/L")
+  field(ONST, "I/L Operating")
+  field(ZRVL, "1")
+  field(ONVL, "2")
+  field(ZRSV, "MAJOR")
+  field(ONSV, "NO_ALARM")
+  field(DOL, "1")
+  #field(PINI, "YES")
+}
+
+record(bo, "$(DEVICE)Protection$(CHANNEL)Dsbl-Cmd") {
+    field(DESC, "Disable Protection Setpoint")
+    field(DTYP, "stream")
+    field(OUT, "@mks937a.proto dissp($(CHANNEL),PRO) $(PORT)")
+}
+
+record(ao, "$(DEVICE)Protection$(CHANNEL)OutSP") {
+    field(DESC, "Output Protection Setpoint")
+    field(DTYP, "stream")
+    field(OUT, "@mks937a.proto setsp($(CHANNEL),PRO) $(PORT)")
+}

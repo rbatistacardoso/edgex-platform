@@ -1,0 +1,92 @@
+# mks937aControls.db
+# Database for an MKS937A Channel Control System
+# Based on Pete Owens - 9/3/04
+# $(DEVICE) PV prefixes passed on startup
+# $(CHANNEL): MKS937A referred channel
+
+# #################################-Controls-###############################
+
+record(stringin, "$(DEVICE)Ctrl$(CHANNEL)Str-RB"){
+    field(DESC, "Control setpoint value RAW")
+    field(INP,  "@mks937a.proto getsp-raw($(CHANNEL),CTL) $(PORT)")
+    field(DTYP, "stream")
+    field(SCAN, "1 second")
+    field(PHAS, "0")
+    field(PINI, "YES")
+    field(FLNK, "$(DEVICE)Ctrl$(CHANNEL)-RB")
+}
+
+record(ai, "$(DEVICE)Ctrl$(CHANNEL)-RB"){
+    field(DESC, "Control setpoint value")
+    field(DTYP, "Soft Channel")
+    field(INP,  "$(DEVICE)Ctrl$(CHANNEL)Str-RB")
+}
+
+record(ao, "$(DEVICE)Ctrl$(CHANNEL)-SP") {
+  field(DESC, "Set Control $(CHANNEL) Setpoint")
+  field(FLNK, "$(DEVICE)Ctrl$(CHANNEL)Seq")
+  field(EGU, "mbar")
+  field(PREC, "1")
+  field(DRVH, "$(ctlsp_drvh=9.5e-1)")
+  field(DRVL, "$(ctlsp_drvl=2.0e-3)")
+}
+
+record(seq, "$(DEVICE)Ctrl$(CHANNEL)Seq") {
+  field(DESC, "Sequence Control $(CHANNEL) Setpoint")
+  field(SELM, "Specified")
+  field(SELL, "$(DEVICE)Ctrl$(CHANNEL)Enbl-Cmd.RVAL")
+  field(DOL1, "0")
+  field(LNK1, "$(DEVICE)Ctrl$(CHANNEL)Dsbl-Cmd PP")
+  field(DOL2, "$(DEVICE)Ctrl$(CHANNEL)-SP")
+  field(LNK2, "$(DEVICE)Ctrl$(CHANNEL)OutSP PP")
+}
+
+record(ao, "$(DEVICE)Ctrl$(CHANNEL)OutSP") {
+    field(DESC, "Output Control Setpoint")
+    field(DTYP, "stream")
+    field(OUT, "@mks937a.proto setsp($(CHANNEL),CTL) $(PORT)")
+}
+
+record(mbbo, "$(DEVICE)Ctrl$(CHANNEL)Enbl-Cmd") {
+  field(DESC, "Enable Control Setpoint")
+  field(FLNK, "$(DEVICE)Ctrl$(CHANNEL)Seq")
+  field(ZRST, "Force On I/L")
+  field(ONST, "I/L Operating")
+  field(ZRVL, "1")
+  field(ONVL, "2")
+  field(ZRSV, "MAJOR")
+  field(ONSV, "NO_ALARM")
+  field(DOL, "1")
+  #field(PINI, "YES")
+}
+
+record(bo, "$(DEVICE)Ctrl$(CHANNEL)Dsbl-Cmd") {
+    field(DESC, "Disable Control Setpoint")
+    field(DTYP, "stream")
+    field(OUT, "@mks937a.proto dissp($(CHANNEL),CTL) $(PORT)")
+}
+
+# Get the implied disabled state of the CTL:SP
+# if CTL-GETSP returns a non-zero value, then it is not disabled
+# and it's in the mode "I/L Operating"
+#
+record(calcout, "$(DEVICE)CtrlGetDisCalc")
+  {
+  field(DESC, "Read Disable Setpoint")
+  field(SCAN, "1 second")
+  field(OUT, "$(DEVICE)CtrlGetDis")
+  field(INPA, "$(DEVICE)Ctrl$(CHANNEL)-RB PP")
+  field(CALC, "A<1e-10?0:1")
+  field(FLNK, "$(DEVICE)CtrlGetDis")
+  }
+# Convert the above disabled state to mbbi
+record(mbbi, "$(DEVICE)CtrlGetDis") 
+  {
+  field(DESC, "Read Disable Setpoint")
+  field(SCAN, "Passive")
+  field(INP, "$(DEVICE)CtrlGetDisCalc")
+  field(ZRST, "Force On I/L")
+  field(ONST, "I/L Operating")
+  field(ZRVL, "1")
+  field(ONVL, "2")
+  }

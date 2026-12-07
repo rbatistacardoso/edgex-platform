@@ -1,0 +1,1121 @@
+name: "MKS-937A-Profile"
+manufacturer: "MKS Instruments"
+model: "HPS-937A"
+description: "Complete EdgeX v4 ASCII TCP device profile for the MKS HPS Series 937A Multi-Sensor Vacuum Gauge Controller (Simple Protocol, CR terminator)"
+labels:
+  - "ascii-tcp"
+  - "vacuum"
+  - "mks-937a"
+
+# Device protocol configuration expected in devices.yaml:
+#   protocols:
+#     ascii-tcp:
+#       Host: "<gateway-or-controller-ip>"
+#       Port: "<tcp-port>"
+#       Terminator: "CR"
+#       TimeoutMs: "1000"
+
+deviceResources:
+  # ============================================================================
+  # Table 4: Pressure Reading Commands (Pn, PZ, Cn)
+  # Modeled as String because channels return either scientific pressure
+  # (e.g. "1.2E-05", ".5E-03") or operational status tokens ("HV_OFF!",
+  # "FIL_OFF!", "WAIT", "PROTECT!", "CONTROL!", "NOGAUGE!", "MISCONN!", "LO",
+  # "HI>E+02", "AA_E+02", "LO<E-11", "NEGATIV!", "LowEmis!").
+  # ============================================================================
+  - name: "Channel1Pressure"
+    description: "Channel 1 (Slot CC/HC) pressure reading or status (P1)"
+    isHidden: false
+    attributes:
+      readCommand: "P1"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Channel2Pressure"
+    description: "Channel 2 (Slot A1) pressure reading or status (P2)"
+    isHidden: false
+    attributes:
+      readCommand: "P2"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Channel3Pressure"
+    description: "Channel 3 (Slot A2) pressure reading or status (P3)"
+    isHidden: false
+    attributes:
+      readCommand: "P3"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Channel4Pressure"
+    description: "Channel 4 (Slot B1) pressure reading or status (P4)"
+    isHidden: false
+    attributes:
+      readCommand: "P4"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Channel5Pressure"
+    description: "Channel 5 (Slot B2) pressure reading or status (P5)"
+    isHidden: false
+    attributes:
+      readCommand: "P5"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  # Batch all-channel pressure via single PZ command (coalesced in AllPressures)
+  - name: "AllChannelsCh1"
+    description: "Channel 1 pressure/status extracted from PZ batch response"
+    isHidden: false
+    attributes:
+      readCommand: "PZ"
+      readRegex: '^\s*(\S+)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "AllChannelsCh2"
+    description: "Channel 2 pressure/status extracted from PZ batch response"
+    isHidden: false
+    attributes:
+      readCommand: "PZ"
+      readRegex: '^\s*(?:\S+\s+){1}(\S+)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "AllChannelsCh3"
+    description: "Channel 3 pressure/status extracted from PZ batch response"
+    isHidden: false
+    attributes:
+      readCommand: "PZ"
+      readRegex: '^\s*(?:\S+\s+){2}(\S+)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "AllChannelsCh4"
+    description: "Channel 4 pressure/status extracted from PZ batch response"
+    isHidden: false
+    attributes:
+      readCommand: "PZ"
+      readRegex: '^\s*(?:\S+\s+){3}(\S+)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "AllChannelsCh5"
+    description: "Channel 5 pressure/status extracted from PZ batch response"
+    isHidden: false
+    attributes:
+      readCommand: "PZ"
+      readRegex: '^\s*(?:\S+\s+){4}(\S+)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  # Combination channels (C1, C2)
+  - name: "Combination1Pressure"
+    description: "Channel 1 combined ion/control sensor pressure or status (C1)"
+    isHidden: false
+    attributes:
+      readCommand: "C1"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Combination2Pressure"
+    description: "Channel 2 combined ion/control sensor pressure or status (C2)"
+    isHidden: false
+    attributes:
+      readCommand: "C2"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  # ============================================================================
+  # Table 5: Set Point and Hot Cathode Sensitivity Value Commands
+  # Writing 0 to RLYn, PROn, or CTLn sends "<CMD>=0" to disable the setpoint.
+  # Writing a non-zero float formats as scientific notation (d.dE±ee).
+  # ============================================================================
+  - name: "Relay1Setpoint"
+    description: "Channel 1 relay setpoint value in active controller units (0 disables)"
+    isHidden: false
+    attributes:
+      readCommand: "RLY1"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}RLY1={{printf "%.1E" .}}{{else}}RLY1=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Relay2Setpoint"
+    description: "Channel 2 relay setpoint value in active controller units (0 disables)"
+    isHidden: false
+    attributes:
+      readCommand: "RLY2"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}RLY2={{printf "%.1E" .}}{{else}}RLY2=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Relay3Setpoint"
+    description: "Channel 3 relay setpoint value in active controller units (0 disables)"
+    isHidden: false
+    attributes:
+      readCommand: "RLY3"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}RLY3={{printf "%.1E" .}}{{else}}RLY3=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Relay4Setpoint"
+    description: "Channel 4 relay setpoint value in active controller units (0 disables)"
+    isHidden: false
+    attributes:
+      readCommand: "RLY4"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}RLY4={{printf "%.1E" .}}{{else}}RLY4=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Relay5Setpoint"
+    description: "Channel 5 relay setpoint value in active controller units (0 disables)"
+    isHidden: false
+    attributes:
+      readCommand: "RLY5"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}RLY5={{printf "%.1E" .}}{{else}}RLY5=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Protection1Setpoint"
+    description: "Channel 1 protection setpoint value (0 disables CC protection; HC cannot be disabled)"
+    isHidden: false
+    attributes:
+      readCommand: "PRO1"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}PRO1={{printf "%.1E" .}}{{else}}PRO1=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Protection2Setpoint"
+    description: "Channel 2 protection setpoint value (0 disables CC protection; HC cannot be disabled)"
+    isHidden: false
+    attributes:
+      readCommand: "PRO2"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}PRO2={{printf "%.1E" .}}{{else}}PRO2=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Protection4Setpoint"
+    description: "Channel 4 protection setpoint value (0 disables CC protection)"
+    isHidden: false
+    attributes:
+      readCommand: "PRO4"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}PRO4={{printf "%.1E" .}}{{else}}PRO4=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Control1Setpoint"
+    description: "Channel 1 control setpoint value (0 disables)"
+    isHidden: false
+    attributes:
+      readCommand: "CTL1"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}CTL1={{printf "%.1E" .}}{{else}}CTL1=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Control2Setpoint"
+    description: "Channel 2 control setpoint value (0 disables)"
+    isHidden: false
+    attributes:
+      readCommand: "CTL2"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: '{{if .}}CTL2={{printf "%.1E" .}}{{else}}CTL2=0{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Channel1Sensitivity"
+    description: "Channel 1 Hot Cathode sensitivity in inverse pressure units (SEN1)"
+    isHidden: false
+    attributes:
+      readCommand: "SEN1"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: 'SEN1={{printf "%.1E" .}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  - name: "Channel2Sensitivity"
+    description: "Channel 2 Hot Cathode sensitivity in inverse pressure units (SEN2)"
+    isHidden: false
+    attributes:
+      readCommand: "SEN2"
+      readRegex: '^\s*([+-]?[0-9]*\.?[0-9]+(?:[Ee][+-]?[0-9]+)?)\s*$'
+      writeTemplate: 'SEN2={{printf "%.1E" .}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Float32"
+      readWrite: "RW"
+
+  # ============================================================================
+  # Table 6: Set Point Relay Commands (ERn / XRn, RELAYS)
+  # ============================================================================
+  - name: "Relay1Enable"
+    description: "Enable (true -> ER1) or disable (false -> XR1) setpoint relay 1"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ER1{{else}}XR1{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "Relay2Enable"
+    description: "Enable (true -> ER2) or disable (false -> XR2) setpoint relay 2"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ER2{{else}}XR2{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "Relay3Enable"
+    description: "Enable (true -> ER3) or disable (false -> XR3) setpoint relay 3"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ER3{{else}}XR3{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "Relay4Enable"
+    description: "Enable (true -> ER4) or disable (false -> XR4) setpoint relay 4"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ER4{{else}}XR4{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "Relay5Enable"
+    description: "Enable (true -> ER5) or disable (false -> XR5) setpoint relay 5"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ER5{{else}}XR5{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "Relay1Status"
+    description: "Relay 1 state from RELAYS (false=Inactive/NC closed, true=Active/NO closed)"
+    isHidden: false
+    attributes:
+      readCommand: "RELAYS"
+      readRegex: '^rly([01])[01]{4}$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+  - name: "Relay2Status"
+    description: "Relay 2 state from RELAYS (false=Inactive/NC closed, true=Active/NO closed)"
+    isHidden: false
+    attributes:
+      readCommand: "RELAYS"
+      readRegex: '^rly[01]([01])[01]{3}$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+  - name: "Relay3Status"
+    description: "Relay 3 state from RELAYS (false=Inactive/NC closed, true=Active/NO closed)"
+    isHidden: false
+    attributes:
+      readCommand: "RELAYS"
+      readRegex: '^rly[01]{2}([01])[01]{2}$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+  - name: "Relay4Status"
+    description: "Relay 4 state from RELAYS (false=Inactive/NC closed, true=Active/NO closed)"
+    isHidden: false
+    attributes:
+      readCommand: "RELAYS"
+      readRegex: '^rly[01]{3}([01])[01]$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+  - name: "Relay5Status"
+    description: "Relay 5 state from RELAYS (false=Inactive/NC closed, true=Active/NO closed)"
+    isHidden: false
+    attributes:
+      readCommand: "RELAYS"
+      readRegex: '^rly[01]{4}([01])$'
+    properties:
+      valueType: "Bool"
+      readWrite: "R"
+
+  # ============================================================================
+  # Table 7: Cold Cathode Power Control Commands (ECCn / XCCn, n=1,2,4)
+  # Note: First enable after power-on may reply "AGAIN" (requiring caller to
+  # repeat the command). The driver does not auto-resend and reports the reply.
+  # ============================================================================
+  - name: "ColdCathode1Power"
+    description: "Enable (true -> ECC1) or disable (false -> XCC1) Channel 1 Cold Cathode HV"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ECC1{{else}}XCC1{{end}}'
+      writeAckRegex: '^(?:OK|PENDING)$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "ColdCathode2Power"
+    description: "Enable (true -> ECC2) or disable (false -> XCC2) Channel 2 Cold Cathode HV"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ECC2{{else}}XCC2{{end}}'
+      writeAckRegex: '^(?:OK|PENDING)$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "ColdCathode4Power"
+    description: "Enable (true -> ECC4) or disable (false -> XCC4) Channel 4 Cold Cathode HV"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ECC4{{else}}XCC4{{end}}'
+      writeAckRegex: '^(?:OK|PENDING)$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  # ============================================================================
+  # Table 8: Hot Cathode Power Control Commands (EFILn/XFILn, EDEGn/XDEGn, DEGAS)
+  # ============================================================================
+  - name: "HotCathode1Filament"
+    description: "Enable (true -> EFIL1) or disable (false -> XFIL1) Channel 1 Hot Cathode filament"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}EFIL1{{else}}XFIL1{{end}}'
+      writeAckRegex: '^(?:OK|PENDING)$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "HotCathode2Filament"
+    description: "Enable (true -> EFIL2) or disable (false -> XFIL2) Channel 2 Hot Cathode filament"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}EFIL2{{else}}XFIL2{{end}}'
+      writeAckRegex: '^(?:OK|PENDING)$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "HotCathode1Degas"
+    description: "Enable (true -> EDEG1) or disable (false -> XDEG1) Channel 1 Hot Cathode degas"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}EDEG1{{else}}XDEG1{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "HotCathode2Degas"
+    description: "Enable (true -> EDEG2) or disable (false -> XDEG2) Channel 2 Hot Cathode degas"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}EDEG2{{else}}XDEG2{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "DegasCh1Status"
+    description: "Slot HC (Channel 1) degas state from DEGAS (1=On, 0=Off, X=No HC)"
+    isHidden: false
+    attributes:
+      readCommand: "DEGAS"
+      readRegex: '^degas([01X])[01X]$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "DegasCh2Status"
+    description: "Slot A (Channel 2) degas state from DEGAS (1=On, 0=Off, X=No HC)"
+    isHidden: false
+    attributes:
+      readCommand: "DEGAS"
+      readRegex: '^degas[01X]([01X])$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  # ============================================================================
+  # Table 9: User Calibration Commands (ATMn=F|U, ZEROn=F|U, ATM, ZERO)
+  # ============================================================================
+  - name: "Channel2AtmCalibration"
+    description: "Set Channel 2 atmosphere calibration: F=Factory, U=User (present reading)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'ATM2={{.}}'
+      writeAckRegex: '^(?:OK|CONFIRM)$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "Channel3AtmCalibration"
+    description: "Set Channel 3 atmosphere calibration: F=Factory, U=User (present reading)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'ATM3={{.}}'
+      writeAckRegex: '^(?:OK|CONFIRM)$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "Channel4AtmCalibration"
+    description: "Set Channel 4 atmosphere calibration: F=Factory, U=User (present reading)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'ATM4={{.}}'
+      writeAckRegex: '^(?:OK|CONFIRM)$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "Channel5AtmCalibration"
+    description: "Set Channel 5 atmosphere calibration: F=Factory, U=User (present reading)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'ATM5={{.}}'
+      writeAckRegex: '^(?:OK|CONFIRM)$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "Channel2ZeroCalibration"
+    description: "Set Channel 2 zero calibration: F=Factory, U=User (present reading)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'ZERO2={{.}}'
+      writeAckRegex: '^(?:OK|CONFIRM)$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "Channel3ZeroCalibration"
+    description: "Set Channel 3 zero calibration: F=Factory, U=User (present reading)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'ZERO3={{.}}'
+      writeAckRegex: '^(?:OK|CONFIRM)$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "Channel4ZeroCalibration"
+    description: "Set Channel 4 zero calibration: F=Factory, U=User (present reading)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'ZERO4={{.}}'
+      writeAckRegex: '^(?:OK|CONFIRM)$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "Channel5ZeroCalibration"
+    description: "Set Channel 5 zero calibration: F=Factory, U=User (present reading)"
+    isHidden: false
+    attributes:
+      writeTemplate: 'ZERO5={{.}}'
+      writeAckRegex: '^(?:OK|CONFIRM)$'
+    properties:
+      valueType: "String"
+      readWrite: "W"
+
+  - name: "AtmCalCh2Status"
+    description: "Channel 2 atmosphere calibration state from ATM (F=Factory, u=Recent user, U=Older user, X=N/A)"
+    isHidden: false
+    attributes:
+      readCommand: "ATM"
+      readRegex: '^ATM:([FuUX])[FuUX]{3}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "AtmCalCh3Status"
+    description: "Channel 3 atmosphere calibration state from ATM (F=Factory, u=Recent user, U=Older user, X=N/A)"
+    isHidden: false
+    attributes:
+      readCommand: "ATM"
+      readRegex: '^ATM:[FuUX]([FuUX])[FuUX]{2}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "AtmCalCh4Status"
+    description: "Channel 4 atmosphere calibration state from ATM (F=Factory, u=Recent user, U=Older user, X=N/A)"
+    isHidden: false
+    attributes:
+      readCommand: "ATM"
+      readRegex: '^ATM:[FuUX]{2}([FuUX])[FuUX]$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "AtmCalCh5Status"
+    description: "Channel 5 atmosphere calibration state from ATM (F=Factory, u=Recent user, U=Older user, X=N/A)"
+    isHidden: false
+    attributes:
+      readCommand: "ATM"
+      readRegex: '^ATM:[FuUX]{3}([FuUX])$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ZeroCalCh2Status"
+    description: "Channel 2 zero calibration state from ZERO (F=Factory, u=Recent user, U=Older user, X=N/A)"
+    isHidden: false
+    attributes:
+      readCommand: "ZERO"
+      readRegex: '^ZERO:([FuUX])[FuUX]{3}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ZeroCalCh3Status"
+    description: "Channel 3 zero calibration state from ZERO (F=Factory, u=Recent user, U=Older user, X=N/A)"
+    isHidden: false
+    attributes:
+      readCommand: "ZERO"
+      readRegex: '^ZERO:[FuUX]([FuUX])[FuUX]{2}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ZeroCalCh4Status"
+    description: "Channel 4 zero calibration state from ZERO (F=Factory, u=Recent user, U=Older user, X=N/A)"
+    isHidden: false
+    attributes:
+      readCommand: "ZERO"
+      readRegex: '^ZERO:[FuUX]{2}([FuUX])[FuUX]$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ZeroCalCh5Status"
+    description: "Channel 5 zero calibration state from ZERO (F=Factory, u=Recent user, U=Older user, X=N/A)"
+    isHidden: false
+    attributes:
+      readCommand: "ZERO"
+      readRegex: '^ZERO:[FuUX]{3}([FuUX])$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  # ============================================================================
+  # Table 10: DIP Switch and Jumper Commands
+  # ============================================================================
+  - name: "HardwareReset"
+    description: "Reset logical DIP switches and jumpers to physical hardware settings (HWRESET)"
+    isHidden: false
+    attributes:
+      writeTemplate: "HWRESET"
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "Channel1EmissionCurrent"
+    description: "Channel 1 HC emission current DIP switch (read: e.g. R.1mA / E 4mA; write: .1, 1, .4, or 4)"
+    isHidden: false
+    attributes:
+      readCommand: "ECUR1"
+      readRegex: '^1\)(.+)$'
+      writeTemplate: 'ECUR1={{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "String"
+      readWrite: "RW"
+
+  - name: "Channel2EmissionCurrent"
+    description: "Channel 2 HC emission current DIP switch (read: e.g. R.1mA / E 4mA; write: .1, 1, .4, or 4)"
+    isHidden: false
+    attributes:
+      readCommand: "ECUR2"
+      readRegex: '^2\)(.+)$'
+      writeTemplate: 'ECUR2={{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "String"
+      readWrite: "RW"
+
+  # Note: Manual Table 10 prints "AUTRAn=" for read (apparent typo; AUTZn omits "=").
+  - name: "Channel1Autorange"
+    description: "Channel 1 HC autorange logical DIP switch (ON or OFF)"
+    isHidden: false
+    attributes:
+      readCommand: "AUTRA1"
+      readRegex: '^AR1\s+(ON|OFF)$'
+      writeTemplate: 'AUTRA1={{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "String"
+      readWrite: "RW"
+
+  - name: "Channel2Autorange"
+    description: "Channel 2 HC autorange logical DIP switch (ON or OFF)"
+    isHidden: false
+    attributes:
+      readCommand: "AUTRA2"
+      readRegex: '^AR2\s+(ON|OFF)$'
+      writeTemplate: 'AUTRA2={{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "String"
+      readWrite: "RW"
+
+  - name: "Channel2FilamentType"
+    description: "Channel 2 Convection/Pirani filament jumper (Pt=Platinum, Tg=Tungsten)"
+    isHidden: false
+    attributes:
+      readCommand: "CONV2"
+      readRegex: '^2\)(Pt|Tg)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Channel3FilamentType"
+    description: "Channel 3 Convection/Pirani filament jumper (Pt=Platinum, Tg=Tungsten)"
+    isHidden: false
+    attributes:
+      readCommand: "CONV3"
+      readRegex: '^3\)(Pt|Tg)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Channel4FilamentType"
+    description: "Channel 4 Convection/Pirani filament jumper (Pt=Platinum, Tg=Tungsten)"
+    isHidden: false
+    attributes:
+      readCommand: "CONV4"
+      readRegex: '^4\)(Pt|Tg)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Channel5FilamentType"
+    description: "Channel 5 Convection/Pirani filament jumper (Pt=Platinum, Tg=Tungsten)"
+    isHidden: false
+    attributes:
+      readCommand: "CONV5"
+      readRegex: '^5\)(Pt|Tg)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "Channel2Autozero"
+    description: "Channel 2 Capacitance Manometer autozero logical DIP switch (ON or OFF)"
+    isHidden: false
+    attributes:
+      readCommand: "AUTZ2"
+      readRegex: '^AZ2\s+(ON|OFF)$'
+      writeTemplate: 'AUTZ2={{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "String"
+      readWrite: "RW"
+
+  - name: "Channel3Autozero"
+    description: "Channel 3 Capacitance Manometer autozero logical DIP switch (ON or OFF)"
+    isHidden: false
+    attributes:
+      readCommand: "AUTZ3"
+      readRegex: '^AZ3\s+(ON|OFF)$'
+      writeTemplate: 'AUTZ3={{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "String"
+      readWrite: "RW"
+
+  - name: "Channel4Autozero"
+    description: "Channel 4 Capacitance Manometer autozero logical DIP switch (ON or OFF)"
+    isHidden: false
+    attributes:
+      readCommand: "AUTZ4"
+      readRegex: '^AZ4\s+(ON|OFF)$'
+      writeTemplate: 'AUTZ4={{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "String"
+      readWrite: "RW"
+
+  - name: "Channel5Autozero"
+    description: "Channel 5 Capacitance Manometer autozero logical DIP switch (ON or OFF)"
+    isHidden: false
+    attributes:
+      readCommand: "AUTZ5"
+      readRegex: '^AZ5\s+(ON|OFF)$'
+      writeTemplate: 'AUTZ5={{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "String"
+      readWrite: "RW"
+
+  - name: "Channel2HeadRange"
+    description: "Channel 2 Capacitance Manometer fullscale range DIP switch (1, 10, 100, 1000, or 10000 Torr)"
+    isHidden: false
+    attributes:
+      readCommand: "HEAD2"
+      readRegex: '^2\)(\d+)$'
+    properties:
+      valueType: "Int32"
+      readWrite: "R"
+      units: "Torr"
+
+  - name: "Channel3HeadRange"
+    description: "Channel 3 Capacitance Manometer fullscale range DIP switch (1, 10, 100, 1000, or 10000 Torr)"
+    isHidden: false
+    attributes:
+      readCommand: "HEAD3"
+      readRegex: '^3\)(\d+)$'
+    properties:
+      valueType: "Int32"
+      readWrite: "R"
+      units: "Torr"
+
+  - name: "Channel4HeadRange"
+    description: "Channel 4 Capacitance Manometer fullscale range DIP switch (1, 10, 100, 1000, or 10000 Torr)"
+    isHidden: false
+    attributes:
+      readCommand: "HEAD4"
+      readRegex: '^4\)(\d+)$'
+    properties:
+      valueType: "Int32"
+      readWrite: "R"
+      units: "Torr"
+
+  - name: "Channel5HeadRange"
+    description: "Channel 5 Capacitance Manometer fullscale range DIP switch (1, 10, 100, 1000, or 10000 Torr)"
+    isHidden: false
+    attributes:
+      readCommand: "HEAD5"
+      readRegex: '^5\)(\d+)$'
+    properties:
+      valueType: "Int32"
+      readWrite: "R"
+      units: "Torr"
+
+  - name: "ControlChannelConfig"
+    description: "Analog module control/combination channel DIP switch setting (CONTROL, e.g. 'B2, B1X')"
+    isHidden: false
+    attributes:
+      readCommand: "CONTROL"
+      readRegex: '^\s*(.+?)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ColdCathodeDelay"
+    description: "Cold cathode turn-on delay DIP switch setting (3 or 30 seconds)"
+    isHidden: false
+    attributes:
+      readCommand: "DELAY"
+      readRegex: '^\s*(\d+)'
+    properties:
+      valueType: "Int32"
+      readWrite: "R"
+      units: "s"
+
+  - name: "LineFrequency"
+    description: "AC line frequency DIP switch setting (50 or 60 Hz)"
+    isHidden: false
+    attributes:
+      readCommand: "FREQ"
+      readRegex: '^\s*(\d+)'
+    properties:
+      valueType: "Int32"
+      readWrite: "R"
+      units: "Hz"
+
+  - name: "PressureUnit"
+    description: "Pressure unit DIP switch setting (Torr, mbar, Pascal, or micron)"
+    isHidden: false
+    attributes:
+      readCommand: "UNIT"
+      readRegex: '^\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  # ============================================================================
+  # Table 11: Security Lock Commands (FRONT/EFRONT/XFRONT, CAL/ECAL/XCAL, COM/ECOM/XCOM)
+  # ============================================================================
+  - name: "FrontPanelStatus"
+    description: "Front panel lock state (FREE or LOCK)"
+    isHidden: false
+    attributes:
+      readCommand: "FRONT"
+      readRegex: '^FP\s+(FREE|LOCK)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "FrontPanelEnable"
+    description: "Enable (true -> EFRONT) or lock (false -> XFRONT) front panel controls"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}EFRONT{{else}}XFRONT{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "CalibrationLockStatus"
+    description: "User calibration lock state (FREE or LOCK)"
+    isHidden: false
+    attributes:
+      readCommand: "CAL"
+      readRegex: '^CAL(FREE|LOCK)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "CalibrationEnable"
+    description: "Enable (true -> ECAL) or lock (false -> XCAL) user calibration commands"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ECAL{{else}}XCAL{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  - name: "CommLockStatus"
+    description: "Communications write command lock state (FREE or LOCK)"
+    isHidden: false
+    attributes:
+      readCommand: "COM"
+      readRegex: '^COM(FREE|LOCK)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "CommEnable"
+    description: "Enable (true -> ECOM) or lock (false -> XCOM) communications write commands"
+    isHidden: false
+    attributes:
+      writeTemplate: '{{if .}}ECOM{{else}}XCOM{{end}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Bool"
+      readWrite: "W"
+
+  # ============================================================================
+  # Table 12: Other Commands (TD / Tt, GAUGES, VER)
+  # ============================================================================
+  - name: "RS485Delay"
+    description: "RS-485 line reversal delay in ms (read: TD; write: 0, 1, 4, or 8 -> Tt)"
+    isHidden: false
+    attributes:
+      readCommand: "TD"
+      readRegex: '^\s*(\d+)'
+      writeTemplate: 'T{{.}}'
+      writeAckRegex: '^OK$'
+    properties:
+      valueType: "Int32"
+      readWrite: "RW"
+      units: "ms"
+
+  # Supports both "gaT1T2T3" (manual p.28) and "T1T2T3" (EPICS mks937a.proto).
+  - name: "GaugeSlotCC"
+    description: "Sensor module type installed in Slot HC/CC (Hc, Cc, Pr, Cv, Tc, Cm, P1, C1, T1, M1, Nc, Wc)"
+    isHidden: false
+    attributes:
+      readCommand: "GAUGES"
+      readRegex: '^(?:ga)?([A-Za-z0-9]{2})[A-Za-z0-9]{4}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "GaugeSlotA"
+    description: "Sensor module type installed in Slot A (Hc, Cc, Pr, Cv, Tc, Cm, P1, C1, T1, M1, Nc, Wc)"
+    isHidden: false
+    attributes:
+      readCommand: "GAUGES"
+      readRegex: '^(?:ga)?[A-Za-z0-9]{2}([A-Za-z0-9]{2})[A-Za-z0-9]{2}$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "GaugeSlotB"
+    description: "Sensor module type installed in Slot B (Hc, Cc, Pr, Cv, Tc, Cm, P1, C1, T1, M1, Nc, Wc)"
+    isHidden: false
+    attributes:
+      readCommand: "GAUGES"
+      readRegex: '^(?:ga)?[A-Za-z0-9]{4}([A-Za-z0-9]{2})$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "ControllerVersion"
+    description: "Controller software version extracted from VER (c.cc,m.mm)"
+    isHidden: false
+    attributes:
+      readCommand: "VER"
+      readRegex: '^\s*([^,\s]+),'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+  - name: "CommModuleVersion"
+    description: "Communications module software version extracted from VER (c.cc,m.mm)"
+    isHidden: false
+    attributes:
+      readCommand: "VER"
+      readRegex: '^[^,]+,\s*(\S+)\s*$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+
+deviceCommands:
+  - name: "AllPressures"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "AllChannelsCh1"
+      - deviceResource: "AllChannelsCh2"
+      - deviceResource: "AllChannelsCh3"
+      - deviceResource: "AllChannelsCh4"
+      - deviceResource: "AllChannelsCh5"
+
+  - name: "CombinationPressures"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "Combination1Pressure"
+      - deviceResource: "Combination2Pressure"
+
+  - name: "RelayStatuses"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "Relay1Status"
+      - deviceResource: "Relay2Status"
+      - deviceResource: "Relay3Status"
+      - deviceResource: "Relay4Status"
+      - deviceResource: "Relay5Status"
+
+  - name: "RelaySetpoints"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "Relay1Setpoint"
+      - deviceResource: "Relay2Setpoint"
+      - deviceResource: "Relay3Setpoint"
+      - deviceResource: "Relay4Setpoint"
+      - deviceResource: "Relay5Setpoint"
+
+  - name: "DegasStatus"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "DegasCh1Status"
+      - deviceResource: "DegasCh2Status"
+
+  - name: "AtmCalibrationStatus"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "AtmCalCh2Status"
+      - deviceResource: "AtmCalCh3Status"
+      - deviceResource: "AtmCalCh4Status"
+      - deviceResource: "AtmCalCh5Status"
+
+  - name: "ZeroCalibrationStatus"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "ZeroCalCh2Status"
+      - deviceResource: "ZeroCalCh3Status"
+      - deviceResource: "ZeroCalCh4Status"
+      - deviceResource: "ZeroCalCh5Status"
+
+  - name: "InstalledGauges"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "GaugeSlotCC"
+      - deviceResource: "GaugeSlotA"
+      - deviceResource: "GaugeSlotB"
+
+  - name: "FirmwareVersions"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "ControllerVersion"
+      - deviceResource: "CommModuleVersion"
+
+  - name: "ControllerConfig"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "PressureUnit"
+      - deviceResource: "LineFrequency"
+      - deviceResource: "ColdCathodeDelay"
+      - deviceResource: "ControlChannelConfig"
+      - deviceResource: "RS485Delay"
+
+  - name: "SecurityLocks"
+    readWrite: "R"
+    isHidden: false
+    resourceOperations:
+      - deviceResource: "FrontPanelStatus"
+      - deviceResource: "CalibrationLockStatus"
+      - deviceResource: "CommLockStatus"

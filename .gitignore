@@ -7,3 +7,6 @@ dist/
 *.exe
 *.test
 *.out
+*:Zone.Identifier
+# Vendor manuals stay local: reference them by document number, do not commit them.
+*.pdf

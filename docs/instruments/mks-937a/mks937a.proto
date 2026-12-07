@@ -1,0 +1,51 @@
+# Stream Device Protocol for the MKS 937A Multi-Sensor System
+#
+# Based on Pete Owens 22-1-02
+#
+# $1 = channel number: 1 - 5
+# $2 = setpoint:       RLY, PRO or CTL
+
+locktimeout  = 1500;
+terminator   = CR;
+replytimeout = 1000;
+readtimeout  = 1000;
+extrainput   = Ignore;
+
+#force timeout in case device is disconnected (expected "OK" answer from ' "" ' message)
+@init{out " ";}
+
+#send any command (e.g.:P1) and set ComStatus-Mon to 0 in case of timeout
+comstatus    {out "P1"; in "%?*f"; exec "dbpf \$1ComStatus-Mon 1 > /dev/null";
+              @replytimeout {exec "dbpf \$1ComStatus-Mon 0 > /dev/null";}
+             }
+pressure     { out "P\$1"; in "%?f"; }
+raw          { out "P\$1"; in "%s"; }
+status       { out "P\$1"; in "%{\?.|  \?E|HI|A|Lo|F|H|W|L|CON|P|NOG|M|NOT|Not|C}"; }
+ccenable     { out "%{X|E}CC\$1"; wait 50; in "OK"; 
+               @mismatch {in "AGAIN"; wait 50; out "ECC\$1"; wait 50; in "PENDING"; in "OK";}
+             }
+
+# Setpoints
+
+getsp        { out "\$2\$1"; in "%f"; 
+               @mismatch { in "NOGAUGE!"; }
+             }
+getsp-raw    { out "\$2\$1"; in "%s"; }
+setsp        { out "\$2\$1=%0.1E"; in "OK";
+               @mismatch { in "NOGAUGE!"; }
+             }
+dissp        { out "\$2\$1=0"; in "OK"; }
+#this command fills $(DEVICE)Relay$(CHANNEL)Status-Mon PVs
+relaysts     { out "RELAYS"; in "%[rly]%(\$11Status-Mon)c%(\$12Status-Mon)c%(\$13Status-Mon)c%(\$14Status-Mon)c%(\$15Status-Mon)c"; }
+
+# Controller parameters
+
+freq         { out "FREQ"; in "%d"; }
+unit         { out "UNIT"; in "%s"; }
+ctlv         { out "VER"; in "%4f,"; }
+comv         { out "VER"; in "\?\?\?\?,%f"; }
+#version     { out "VER"; in "%s"; }
+#gauges      { out "GAUGES"; in "%s"; }
+modcc        { out "GAUGES"; in "%{Hc|Cc|Pr|Cv|Tc|Cm|P1|C1|T1|M1|Nc|Wc}"; }
+moda         { out "GAUGES"; in "\?\?%{Hc|Cc|Pr|Cv|Tc|Cm|P1|C1|T1|M1|Nc|Wc}"; }
+modb         { out "GAUGES"; in "\?\?\?\?%{Hc|Cc|Pr|Cv|Tc|Cm|P1|C1|T1|M1|Nc|Wc}"; }

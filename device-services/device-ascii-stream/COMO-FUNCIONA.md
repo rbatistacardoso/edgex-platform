@@ -1,0 +1,110 @@
+# Como funciona o device-ascii-stream
+
+Explicação do driver em linguagem simples, sem depender de conhecer o código. Para a referência técnica (configuração e atributos do profile), veja o [README](README.md).
+
+## A ideia geral
+
+Muitos instrumentos de laboratório, como o medidor de vácuo MKS 937A, conversam por texto simples: você manda uma linha como `P1` e ele responde com outra, como `1.20E-05`. Este driver é o "tradutor" entre o EdgeX e esse tipo de instrumento.
+
+O código não sabe nada de nenhum instrumento específico. Quem diz o que fazer é o **profile** (o arquivo YAML). Para cada dado que você quer ler, ele informa duas coisas:
+- **qual texto enviar** (`readCommand`, por exemplo `P1`);
+- **como recortar o valor da resposta** (`readRegex`, um padrão de texto que diz "pegue esta parte").
+
+Para suportar um instrumento novo, basta escrever um profile novo, sem mudar o código.
+
+## Passo a passo de uma leitura
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as EdgeX
+    participant D as Driver
+    participant I as Instrumento
+
+    E->>D: Do equipamento X, quero os valores A, B e C
+    D->>D: Confere a configuração (endereço, porta, fim de linha, tempo limite)
+    D->>D: Monta a lista: qual comando e qual padrão para cada valor
+    D->>D: Pega a conexão do equipamento X
+    Note over D: Espera a vez: uma conversa por equipamento de cada vez
+    alt Desconectado e a última tentativa falhou há menos de 5 s
+        D-->>E: Erro: equipamento desconectado
+    end
+    loop Para cada valor pedido
+        alt Este comando já foi enviado neste pedido
+            D->>D: Reaproveita a resposta
+        else
+            opt A pergunta anterior ficou sem resposta
+                D->>D: Descarta o que sobrou na linha
+            end
+            D->>I: P1 + fim de linha
+            I-->>D: 1.20E-05
+        end
+        D->>D: Recorta o valor com o padrão e converte para o tipo certo
+    end
+    Note over D: Libera a vez
+    D-->>E: Todos os valores (ou o erro do primeiro que falhou)
+```
+
+1. **O EdgeX pede os dados.** Pode ser um agendamento ("leia a pressão a cada 5 segundos") ou alguém consultando pela API. O pedido diz: "do equipamento X, quero os valores A, B e C".
+
+2. **O driver confere a configuração.** Endereço IP, porta, que caractere marca o fim de linha e quanto tempo esperar pela resposta. Se algo estiver errado, ele já devolve um erro.
+
+3. **O driver prepara a lista de tarefas.** Para cada valor pedido, anota qual comando enviar e qual padrão usar para recortar a resposta.
+
+4. **O driver pega a conexão daquele equipamento.** Cada equipamento tem uma conexão TCP própria que fica aberta o tempo todo, como uma ligação telefônica que não se desliga entre uma pergunta e outra. Se alguém mudou o endereço do equipamento, a conexão antiga é encerrada e uma nova é aberta.
+
+5. **Espera a vez.** Cada equipamento tem uma **fila de um lugar só**: enquanto uma conversa com ele está em andamento, qualquer outra para o mesmo equipamento espera. Pense em duas pessoas falando ao mesmo tempo no mesmo telefone: as perguntas se misturam e ninguém sabe qual resposta é de quem. A fila garante que é sempre "pergunta, resposta, próxima pergunta". Como a fila é por equipamento, equipamentos diferentes conversam em paralelo: um instrumento lento não atrasa os outros. (No código, essa fila é o `opMu`.)
+
+6. **Confere se está conectado.** Se a conexão caiu e a última tentativa de reconectar falhou há menos de 5 segundos, o driver desiste na hora e devolve "equipamento desconectado". Sem isso, cada leitura agendada ficaria esperando o tempo máximo toda vez, e o sistema ficaria lento sem motivo.
+
+7. **A conversa em si.** Para cada valor pedido:
+   - **Se o mesmo comando já foi enviado neste mesmo pedido**, a resposta é reaproveitada. Alguns instrumentos devolvem várias informações numa única resposta (todos os canais de uma vez, por exemplo). Se cinco valores vêm da mesma resposta, o comando vai uma vez só e cada valor recorta o seu pedaço.
+   - **Se a pergunta anterior ficou sem resposta**, pode ser que essa resposta atrasada chegue agora. O driver descarta o que estiver sobrando na linha antes de perguntar de novo, para não tomar a resposta velha como resposta da pergunta nova.
+   - Envia o comando (`P1` + fim de linha) e espera **uma** linha de volta, até o tempo limite.
+   - Aplica o padrão para recortar o valor (`1.20E-05`).
+   - Converte para o tipo certo: número, texto ou verdadeiro/falso.
+
+8. **Libera a vez** e devolve ao EdgeX todos os valores. Se algum passo falhou, devolve um erro dizendo qual valor deu problema.
+
+## A escrita
+
+```mermaid
+sequenceDiagram
+    participant E as EdgeX
+    participant D as Driver
+    participant I as Instrumento
+
+    E->>D: Escreva 5 no valor R
+    D->>D: Monta o comando a partir do modelo ("SET {value}" vira "SET 5")
+    D->>D: Recusa se tiver quebra de linha
+    Note over D: Espera a vez
+    D->>I: SET 5 + fim de linha
+    I-->>D: Uma linha de resposta (sempre lida)
+    opt O profile define a resposta esperada
+        D->>D: Confere se a resposta bate, senão é erro
+    end
+    D-->>E: OK ou erro (nunca reenvia sozinho)
+```
+
+É parecida com a leitura, com três cuidados a mais:
+- O comando é **montado** a partir de um modelo. Por exemplo, `SET {value}` vira `SET 5` quando você escreve 5.
+- Se o valor tiver uma quebra de linha, o driver **recusa**. Do contrário, alguém poderia esconder um segundo comando dentro do valor.
+- O driver **nunca reenvia** uma escrita sozinho. Se ele mandou "ligar relé" e a resposta não veio, não dá para saber se o instrumento recebeu. Repetir às cegas pode ser perigoso, então essa decisão fica com quem pediu.
+
+## A conexão
+
+```mermaid
+stateDiagram-v2
+    state "Pode haver lixo na linha" as Sujo
+    [*] --> Desconectado: equipamento cadastrado
+    Desconectado --> Desconectado: falhou, tenta de novo em 5 s
+    Desconectado --> Conectado: conseguiu conectar
+    Conectado --> Sujo: resposta não veio no tempo
+    Sujo --> Conectado: próxima pergunta limpa a linha antes
+    Conectado --> Desconectado: conexão quebrou
+    Sujo --> Desconectado: conexão quebrou
+```
+
+Para cada equipamento, uma tarefa fica rodando em segundo plano. Enquanto a conexão está caída, ela tenta reconectar a cada 5 segundos. Quando a conexão está de pé, ela fica parada, só esperando ser avisada se cair.
+
+A decisão mais importante está aqui: **resposta atrasada não derruba a conexão**. Instrumento lento é comum, e desligar e religar a cada demora só pioraria a situação. O driver apenas marca a conexão como "pode haver lixo na linha" e faz a limpeza antes da próxima pergunta. A conexão só é fechada e reaberta quando está realmente quebrada: o instrumento desligou, a rede caiu ou não foi possível enviar.

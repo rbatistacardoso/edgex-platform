@@ -5,11 +5,12 @@ Software and reusable device profile catalog for the EdgeX Foundry v4 fleet.
 ## Contents
 
 - `device-services/device-ethernetip/` — Custom EdgeX v4 device service for Allen-Bradley CompactLogix PLCs via EtherNet/IP CIP (`gologix`).
-- `device-services/device-ascii-stream/` — Custom EdgeX v4 general ASCII TCP request/response device service driven declaratively by Go regular expressions in device profiles.
+- `device-services/device-ascii-stream/` — Custom EdgeX v4 general ASCII TCP request/response device service driven declaratively by Go regular expressions in device profiles. See its [README](device-services/device-ascii-stream/README.md) for configuration and how reads, writes and reconnection work.
 - `config-sync/` — One-shot idempotent `core-metadata` reconciler (`edgex-config-sync`) with all reusable device `profiles/` baked into the image.
 - `simulators/` — Lightweight pure-Go simulators for Modbus TCP (`modbus-sim`), CompactLogix EtherNet/IP (`ethernetip-sim`), and ASCII TCP (`ascii-sim`).
 - `compose.dev.yaml` — Local development stack combining official EdgeX v4 images with local service builds and simulators.
 - `scripts/smoke_test.sh` — End-to-end read, write, and MQTT export verification for all three connectors.
+- `docs/DIAGNOSTICO.md` — Troubleshooting guide (in Portuguese) for when device data stops arriving.
 
 ## Quick Start
 

@@ -173,6 +173,7 @@ services:
     image: edgexfoundry/device-modbus:4.0.2
     container_name: edgex-device-modbus
     hostname: edgex-device-modbus
+    command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890", "-o"]
     depends_on:
       - core-common-config-bootstrapper
       - core-metadata
@@ -183,10 +184,6 @@ services:
       SERVICE_HOST: edgex-device-modbus
       DEVICE_PROFILESDIR: ""
       DEVICE_DEVICESDIR: ""
-      CLIENTS_CORE_DATA_HOST: edgex-core-data
-      CLIENTS_CORE_METADATA_HOST: edgex-core-metadata
-      REGISTRY_HOST: edgex-core-keeper
-      MESSAGEBUS_HOST: edgex-mqtt-broker
     networks:
       - edgex-network
     restart: unless-stopped
@@ -195,7 +192,7 @@ services:
     build: ./device-services/device-ethernetip
     container_name: edgex-device-ethernetip
     hostname: edgex-device-ethernetip
-    command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890"]
+    command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890", "-o"]
     depends_on:
       - core-common-config-bootstrapper
       - core-metadata
@@ -206,10 +203,6 @@ services:
       SERVICE_HOST: edgex-device-ethernetip
       DEVICE_PROFILESDIR: ""
       DEVICE_DEVICESDIR: ""
-      CLIENTS_CORE_DATA_HOST: edgex-core-data
-      CLIENTS_CORE_METADATA_HOST: edgex-core-metadata
-      REGISTRY_HOST: edgex-core-keeper
-      MESSAGEBUS_HOST: edgex-mqtt-broker
     networks:
       - edgex-network
     restart: unless-stopped
@@ -218,7 +211,7 @@ services:
     build: ./device-services/device-ascii-stream
     container_name: edgex-device-ascii-stream
     hostname: edgex-device-ascii-stream
-    command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890"]
+    command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890", "-o"]
     depends_on:
       - core-common-config-bootstrapper
       - core-metadata
@@ -229,10 +222,6 @@ services:
       SERVICE_HOST: edgex-device-ascii-stream
       DEVICE_PROFILESDIR: ""
       DEVICE_DEVICESDIR: ""
-      CLIENTS_CORE_DATA_HOST: edgex-core-data
-      CLIENTS_CORE_METADATA_HOST: edgex-core-metadata
-      REGISTRY_HOST: edgex-core-keeper
-      MESSAGEBUS_HOST: edgex-mqtt-broker
     networks:
       - edgex-network
     restart: unless-stopped
@@ -260,6 +249,7 @@ services:
     image: edgexfoundry/app-service-configurable:4.0.2
     container_name: edgex-app-mqtt-export
     hostname: edgex-app-mqtt-export
+    command: ["-cp=keeper.http://edgex-core-keeper:59890", "--registry", "-o"]
     depends_on:
       core-common-config-bootstrapper:
         condition: service_started
@@ -273,10 +263,6 @@ services:
       WRITABLE_PIPELINE_FUNCTIONS_MQTTEXPORT_PARAMETERS_BROKERADDRESS: ${MQTT_EXPORT_BROKER:-tcp://external-mqtt-broker:1883}
       EDGEX_SECURITY_SECRET_STORE: "false"
       SERVICE_HOST: edgex-app-mqtt-export
-      CLIENTS_CORE_DATA_HOST: edgex-core-data
-      CLIENTS_CORE_METADATA_HOST: edgex-core-metadata
-      REGISTRY_HOST: edgex-core-keeper
-      MESSAGEBUS_HOST: edgex-mqtt-broker
     volumes:
       - ./dev-config/app-mqtt-export.yaml:/res/mqtt-export/configuration.yaml:ro
     networks:

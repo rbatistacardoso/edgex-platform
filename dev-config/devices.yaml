@@ -13,7 +13,7 @@ deviceList:
     autoEvents:
       - interval: "3s"
         onChange: false
-        sourceName: "ReadCycle"       # ou "CycleCount"  
+        sourceName: "ReadCycle"       # ou "CycleCount"
 
   - name: "Sample-Power-Meter"
     serviceName: "device-modbus"

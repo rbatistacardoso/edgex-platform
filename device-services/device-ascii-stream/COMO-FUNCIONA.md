@@ -28,16 +28,20 @@ sequenceDiagram
     Note over D: Espera a vez: uma conversa por equipamento de cada vez
     alt Desconectado e a última tentativa falhou há menos de 5 s
         D-->>E: Erro: equipamento desconectado
+    else Desconectado
+        D->>I: Liga de novo
     end
     loop Para cada valor pedido
         alt Este comando já foi enviado neste pedido
             D->>D: Reaproveita a resposta
         else
-            opt A pergunta anterior ficou sem resposta
-                D->>D: Descarta o que sobrou na linha
-            end
             D->>I: P1 + fim de linha
-            I-->>D: 1.20E-05
+            alt A resposta chega a tempo
+                I-->>D: 1.20E-05
+            else A resposta não chega a tempo
+                D->>I: Desliga a conexão
+                D-->>E: Erro: sem resposta (o próximo pedido liga de novo)
+            end
         end
         D->>D: Recorta o valor com o padrão e converte para o tipo certo
     end
@@ -55,12 +59,12 @@ sequenceDiagram
 
 5. **Espera a vez.** Cada equipamento tem uma **fila de um lugar só**: enquanto uma conversa com ele está em andamento, qualquer outra para o mesmo equipamento espera. Pense em duas pessoas falando ao mesmo tempo no mesmo telefone: as perguntas se misturam e ninguém sabe qual resposta é de quem. A fila garante que é sempre "pergunta, resposta, próxima pergunta". Como a fila é por equipamento, equipamentos diferentes conversam em paralelo: um instrumento lento não atrasa os outros. (No código, essa fila é o `opMu`.)
 
-6. **Confere se está conectado.** Se a conexão caiu e a última tentativa de reconectar falhou há menos de 5 segundos, o driver desiste na hora e devolve "equipamento desconectado". Sem isso, cada leitura agendada ficaria esperando o tempo máximo toda vez, e o sistema ficaria lento sem motivo.
+6. **Confere se está conectado.** Se a conexão caiu e a última tentativa de reconectar falhou há menos de 5 segundos, o driver desiste na hora e devolve "equipamento desconectado". Sem isso, cada leitura agendada ficaria esperando o tempo máximo toda vez, e o sistema ficaria lento sem motivo. Se a conexão caiu mas não houve falha recente, ele simplesmente liga de novo.
 
 7. **A conversa em si.** Para cada valor pedido:
    - **Se o mesmo comando já foi enviado neste mesmo pedido**, a resposta é reaproveitada. Alguns instrumentos devolvem várias informações numa única resposta (todos os canais de uma vez, por exemplo). Se cinco valores vêm da mesma resposta, o comando vai uma vez só e cada valor recorta o seu pedaço.
-   - **Se a pergunta anterior ficou sem resposta**, pode ser que essa resposta atrasada chegue agora. O driver descarta o que estiver sobrando na linha antes de perguntar de novo, para não tomar a resposta velha como resposta da pergunta nova.
    - Envia o comando (`P1` + fim de linha) e espera **uma** linha de volta, até o tempo limite.
+   - **Se a resposta não chega a tempo**, o driver desliga a conexão e devolve um erro. A pergunta não é repetida. O próximo pedido liga de novo (veja "A conexão", abaixo, para entender por quê).
    - Aplica o padrão para recortar o valor (`1.20E-05`).
    - Converte para o tipo certo: número, texto ou verdadeiro/falso.
 
@@ -95,16 +99,21 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    state "Pode haver lixo na linha" as Sujo
     [*] --> Desconectado: equipamento cadastrado
     Desconectado --> Desconectado: falhou, tenta de novo em 5 s
     Desconectado --> Conectado: conseguiu conectar
-    Conectado --> Sujo: resposta não veio no tempo
-    Sujo --> Conectado: próxima pergunta limpa a linha antes
+    Conectado --> Desconectado: resposta não veio no tempo (o driver desliga)
     Conectado --> Desconectado: conexão quebrou
-    Sujo --> Desconectado: conexão quebrou
 ```
 
 Para cada equipamento, uma tarefa fica rodando em segundo plano. Enquanto a conexão está caída, ela tenta reconectar a cada 5 segundos. Quando a conexão está de pé, ela fica parada, só esperando ser avisada se cair.
 
-A decisão mais importante está aqui: **resposta atrasada não derruba a conexão**. Instrumento lento é comum, e desligar e religar a cada demora só pioraria a situação. O driver apenas marca a conexão como "pode haver lixo na linha" e faz a limpeza antes da próxima pergunta. A conexão só é fechada e reaberta quando está realmente quebrada: o instrumento desligou, a rede caiu ou não foi possível enviar.
+A decisão mais importante está aqui: **se a resposta não chega a tempo, o driver desliga e liga de novo**.
+
+Por quê? Imagine que o driver pergunta a pressão do canal 1 e a resposta demora. Ele desiste de esperar e, logo em seguida, pergunta a pressão do canal 2. Aí chega a resposta atrasada do canal 1. Se a conexão continuasse a mesma, o driver acharia que aquela é a resposta do canal 2. Como a resposta não diz de qual canal é (é só um número, como `1.2E-05`), o canal 2 passaria a mostrar a pressão do canal 1, sem nenhum erro. E o atraso se arrastaria: cada pergunta seguinte receberia a resposta da anterior. Isso é inadmissível.
+
+Desligando, a resposta atrasada chega numa conexão que não existe mais e se perde. A conversa seguinte começa numa conexão nova e limpa. O custo é pequeno: religar leva milissegundos e só acontece quando uma resposta atrasa.
+
+A conexão também é fechada e reaberta quando quebra: o instrumento desligou, a rede caiu ou não foi possível enviar.
+
+Um cuidado que fica: quando o instrumento está ligado por um conversor serial→rede, o conversor pode guardar a resposta atrasada do lado serial e entregá-la na conexão nova. Isso depende do modelo do conversor.

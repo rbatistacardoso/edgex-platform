@@ -4,7 +4,7 @@ EdgeX v4 device service for instruments that talk plain text over TCP: the servi
 
 Protocol name in device definitions: `ascii-tcp`.
 
-A plain-language explanation in Portuguese, with simplified diagrams, is in [COMO-FUNCIONA.md](COMO-FUNCIONA.md).
+This file is the technical reference. For a plain-language explanation in Portuguese, with diagrams of reads, writes and the connection, see [COMO-FUNCIONA.md](COMO-FUNCIONA.md).
 
 ## Device configuration
 
@@ -26,98 +26,27 @@ A plain-language explanation in Portuguese, with simplified diagrams, is in [COM
 
 Example from [mks-937a.yaml](../../config-sync/profiles/mks-937a.yaml): `Channel1Pressure` sends `P1`, the gauge answers `1.20E-05`, and `^\s*(\S+)\s*$` keeps that text as the value.
 
-## How a read works
+## Value or status: use String
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant E as EdgeX (schedule or API call)
-    participant D as Driver
-    participant C as Device connection
-    participant I as Instrument
+Some instruments answer a reading with either a number or a status text. The MKS 937A, for example, answers `P1` with a pressure such as `1.2E-05`, or with `HV_OFF!` when the gauge is off. Type such resources as `String`, with a regex that keeps the whole token, and let the consumer parse the number. A numeric type would fail the read on every status reply, and a failed resource fails the whole read request it belongs to (for example every resource of an AutoEvent command).
 
-    E->>D: Read these resources of device X
-    D->>D: Check device settings (address, port, line ending, timeout)
-    D->>D: For each resource, find its command and its regex
-    D->>C: Take this device's connection (create it if missing or if settings changed)
-    Note over C: Wait for our turn: one conversation at a time per device
-    alt Not connected
-        alt A connection attempt failed less than 5 s ago
-            C-->>D: Fail now, don't retry yet
-            D-->>E: Error: device not connected
-        else
-            C->>I: Try to connect
-        end
-    end
-    loop For each requested resource
-        alt This command was already sent in this same request
-            D->>D: Reuse the reply already received
-        else
-            opt The previous command timed out
-                C->>C: Throw away any late reply still in the line
-            end
-            C->>I: Send command + line ending (e.g. "P1\r\n")
-            I-->>C: One reply line (e.g. "1.20E-05")
-        end
-        D->>D: Extract the value with the regex
-        D->>D: Convert it to the resource type (number, text, bool...)
-    end
-    Note over C: Release the turn
-    D-->>E: All values, or an error naming the first resource that failed
-```
+Use a numeric type (`Float32`, `Int32`, ...) only when the reply is always a number.
 
-1. EdgeX asks for one or more resources of a device, on a timer (AutoEvent) or from an API call.
-2. The driver reads the device's connection settings and stops right away if they are invalid.
-3. For each resource it looks up the command to send and the regex to apply. Compiled regexes are kept for reuse.
-4. Each device has one long-lived TCP connection. If the device settings changed since it was opened, the old one is closed and a new one is made.
-5. Only one conversation at a time can use a device's connection. A second request waits until the first one is done. Without this, two commands could go out together and their replies could be swapped.
-6. If the connection is down and the last attempt failed less than 5 seconds ago, the read fails at once instead of waiting for another timeout. This keeps a disconnected instrument from slowing every scheduled read.
-7. If several resources use the same command (for example one reply holding all channels), the command is sent once and every resource extracts its own piece of the same reply.
-8. If the previous command got no reply in time, its answer may still arrive later. That late data is discarded before sending the next command, so it is never taken as the reply to the new one.
-9. Any failure stops the whole request and reports which resource failed.
+## Behavior
 
-## How a write works
+Reads:
+- One conversation per device at a time: a second request for the same device waits until the first is done, so replies are never mixed up. Different devices are served in parallel.
+- Resources of the same request that share a `readCommand` send it once and each extracts its value from the same reply.
+- The first resource that fails stops the request, and the error names it.
 
-```mermaid
-sequenceDiagram
-    participant E as EdgeX (API call)
-    participant D as Driver
-    participant C as Device connection
-    participant I as Instrument
+Writes:
+- A value or a built command containing a line break is refused, so a value cannot inject a second command.
+- One reply line is always read, even without `writeAckRegex`.
+- Writes are never resent automatically; retrying is the caller's decision.
 
-    E->>D: Write value V to resource R
-    D->>D: Build the command from writeTemplate and V
-    D->>D: Refuse it if it contains a line break
-    D->>C: Wait for this device's turn
-    C->>I: Send the command
-    I-->>C: One reply line (always read)
-    opt writeAckRegex is set
-        D->>D: Reply must match, otherwise error
-    end
-    D-->>E: OK or error
-```
-
-- A line break in the value or in the built command is refused, so a value cannot sneak a second command onto the wire.
-- One reply line is always read, even when nothing checks it, so the next command's reply is not confused with this one.
-- Writes are never resent automatically. Resending a command such as "turn relay on" without knowing whether the first one arrived is the caller's decision, not the driver's.
-
-## Connection lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> Disconnected: device added
-    Disconnected --> Disconnected: connection failed, wait 5 s and retry
-    Disconnected --> Connected: connection succeeded
-    Connected --> Waiting_for_late_reply: no reply within TimeoutMs
-    Waiting_for_late_reply --> Connected: next command discards the late data
-    Connected --> Disconnected: connection broken (closed, reset, send failed)
-    Waiting_for_late_reply --> Disconnected: connection broken
-    Disconnected --> [*]: device removed or settings changed
-    Connected --> [*]: device removed or settings changed
-    Waiting_for_late_reply --> [*]: device removed or settings changed
-```
-
-- A background task per device keeps trying to reconnect every 5 seconds while the connection is down, and does nothing while it is up.
-- A reply that does not arrive in time does not close the connection. Slow instruments are common, and reconnecting on every slow answer would make things worse. The connection is only marked so that the next command clears out leftover data first.
-- The connection is closed and reopened only when it is really broken: the instrument closed it, the network reset it, or sending failed.
-- TCP keep-alive probes every 15 seconds detect a connection that died silently.
+Connection:
+- One long-lived TCP connection per device. A background task reconnects every 5 s while it is down; while the last attempt failed less than 5 s ago, requests fail at once instead of waiting for another timeout.
+- A reply that does not arrive within `TimeoutMs` closes the connection, and the next request reconnects. A late reply can therefore never be taken as the answer to another command: it would arrive on a connection that no longer exists. The command is not resent.
+- The connection is also closed when the instrument closes it, the network resets it, or sending fails.
+- TCP keep-alive probes every 15 s detect a connection that died silently.
+- Caveat: a serial-to-TCP converter may still hold a late reply on its serial side and deliver it on the new connection, depending on the converter.

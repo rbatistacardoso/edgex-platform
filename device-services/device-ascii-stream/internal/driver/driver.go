@@ -26,7 +26,6 @@ const (
 	defaultTerminator        = "CRLF"
 	defaultReconnectInterval = 5 * time.Second
 	tcpKeepAliveInterval     = 15 * time.Second
-	staleDrainTimeout        = 10 * time.Millisecond
 )
 
 type asciiConfig struct {
@@ -49,7 +48,6 @@ type tcpClient struct {
 	closed       bool
 	conn         net.Conn
 	reader       *bufio.Reader
-	dirty        bool // set after a read timeout; next exchange drains late bytes without closing TCP
 	lastDialFail time.Time
 	lastDialErr  error
 
@@ -521,7 +519,6 @@ func (tc *tcpClient) tryDial() error {
 	}
 	tc.conn = conn
 	tc.reader = bufio.NewReader(conn)
-	tc.dirty = false
 	tc.lastDialFail = time.Time{}
 	tc.lastDialErr = nil
 	tc.stateMu.Unlock()
@@ -529,21 +526,13 @@ func (tc *tcpClient) tryDial() error {
 }
 
 // exchange sends one command and reads one terminated reply line.
-// It only closes the TCP socket on real transport/I/O errors (EOF, reset, write failure).
-// Read timeouts mark the stream dirty so late bytes are drained before the next exchange
-// without tearing down a healthy TCP connection.
+// Any failure, including a reply that does not arrive within TimeoutMs, closes the TCP
+// connection. A late reply can then never be read as the answer to a later command:
+// it would arrive on the old connection, which no longer exists.
 func (tc *tcpClient) exchange(command string) (string, error) {
-	conn, reader, dirty, err := tc.snapshotConn()
+	conn, reader, err := tc.snapshotConn()
 	if err != nil {
 		return "", err
-	}
-
-	if dirty {
-		if err := tc.drainStale(conn, reader); err != nil {
-			tc.dropConn(conn)
-			return "", err
-		}
-		tc.setDirty(false)
 	}
 
 	timeout := time.Duration(tc.cfg.TimeoutMs) * time.Millisecond
@@ -560,60 +549,27 @@ func (tc *tcpClient) exchange(command string) (string, error) {
 
 	line, err := readLineWithTerm(reader, tc.cfg.Terminator)
 	if err != nil {
-		if isTimeoutErr(err) {
-			// Device did not answer in time. Keep TCP open, flag stream dirty so any
-			// late reply is drained before the next command, and never auto-resend.
-			tc.setDirty(true)
-			_ = conn.SetDeadline(time.Time{})
-			return "", err
-		}
 		tc.dropConn(conn)
+		if isTimeoutErr(err) {
+			// Never auto-resend: the device may have acted on the command.
+			return "", fmt.Errorf("no reply within %d ms; connection closed so a late reply cannot be taken as the answer to another command: %w", tc.cfg.TimeoutMs, err)
+		}
 		return "", err
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return line, nil
 }
 
-// drainStale discards any late bytes left in the buffer or kernel receive queue after
-// a previous read timeout. Returns non-nil only if the TCP connection itself died.
-func (tc *tcpClient) drainStale(conn net.Conn, reader *bufio.Reader) error {
-	if n := reader.Buffered(); n > 0 {
-		if _, err := reader.Discard(n); err != nil {
-			return err
-		}
-	}
-	if err := conn.SetReadDeadline(time.Now().Add(staleDrainTimeout)); err != nil {
-		return err
-	}
-	var buf [256]byte
-	for {
-		_, err := reader.Read(buf[:])
-		if err != nil {
-			if isTimeoutErr(err) {
-				_ = conn.SetReadDeadline(time.Time{})
-				return nil
-			}
-			return err
-		}
-	}
-}
-
-func (tc *tcpClient) snapshotConn() (net.Conn, *bufio.Reader, bool, error) {
+func (tc *tcpClient) snapshotConn() (net.Conn, *bufio.Reader, error) {
 	tc.stateMu.Lock()
 	defer tc.stateMu.Unlock()
 	if tc.closed {
-		return nil, nil, false, fmt.Errorf("device %q client closed", tc.name)
+		return nil, nil, fmt.Errorf("device %q client closed", tc.name)
 	}
 	if tc.conn == nil {
-		return nil, nil, false, fmt.Errorf("device %q not connected", tc.name)
+		return nil, nil, fmt.Errorf("device %q not connected", tc.name)
 	}
-	return tc.conn, tc.reader, tc.dirty, nil
-}
-
-func (tc *tcpClient) setDirty(dirty bool) {
-	tc.stateMu.Lock()
-	tc.dirty = dirty
-	tc.stateMu.Unlock()
+	return tc.conn, tc.reader, nil
 }
 
 func (tc *tcpClient) isConnected() bool {
@@ -635,7 +591,6 @@ func (tc *tcpClient) dropConn(broken net.Conn) {
 		_ = tc.conn.Close()
 		tc.conn = nil
 		tc.reader = nil
-		tc.dirty = false
 	}
 	closed := tc.closed
 	tc.stateMu.Unlock()

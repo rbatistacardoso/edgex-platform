@@ -325,7 +325,12 @@ func TestGoTemplatesCoalescingAndScalarTypes(t *testing.T) {
 	}
 }
 
-func TestTimeoutKeepsConnectionOpenAndDrainsLateReply(t *testing.T) {
+// TestLateReplyNeverAnswersAnotherCommand reproduces the dangerous case for multi-channel
+// instruments: the first command times out, the next one is sent immediately (a queued
+// AutoEvent or API call), and the late reply then arrives. The late reply has the same
+// format as a good one, so if it were read as the answer to the next command the values
+// would silently shift between channels. Every read must return its own channel's value.
+func TestLateReplyNeverAnswersAnotherCommand(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -333,7 +338,8 @@ func TestTimeoutKeepsConnectionOpenAndDrainsLateReply(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close() })
 
 	var connCount atomic.Int32
-	var slowCount atomic.Int32
+	var firstCmdSeen atomic.Bool
+	var p1Count atomic.Int32
 
 	go func() {
 		for {
@@ -351,14 +357,20 @@ func TestTimeoutKeepsConnectionOpenAndDrainsLateReply(t *testing.T) {
 						return
 					}
 					cmd := strings.TrimRight(line, "\r\n")
-					if cmd == "SLOW" {
-						slowCount.Add(1)
-						// Respond AFTER client's 60ms timeout so a late reply sits in TCP buffer.
-						time.Sleep(110 * time.Millisecond)
-						_, _ = fmt.Fprintf(c, "STALE_LATE\r")
+					if !strings.HasPrefix(cmd, "P") {
+						_, _ = fmt.Fprintf(c, "ERR\r")
 						continue
 					}
-					_, _ = fmt.Fprintf(c, "FRESH=42\r")
+					if cmd == "P1" {
+						p1Count.Add(1)
+					}
+					// Only the very first command of the test answers late: after the
+					// client's 100 ms timeout, but while the next command is still waiting.
+					if !firstCmdSeen.Swap(true) {
+						time.Sleep(150 * time.Millisecond)
+					}
+					// The reply does not name the channel, like a real gauge ("1.2E-05").
+					_, _ = fmt.Fprintf(c, "VAL=%s\r", strings.TrimPrefix(cmd, "P"))
 				}
 			}(conn)
 		}
@@ -370,38 +382,39 @@ func TestTimeoutKeepsConnectionOpenAndDrainsLateReply(t *testing.T) {
 	t.Cleanup(func() { _ = drv.Stop(true) })
 
 	protocols := map[string]models.ProtocolProperties{
-		"ascii-tcp": {"Host": host, "Port": port, "Terminator": "CR", "TimeoutMs": "60"},
+		"ascii-tcp": {"Host": host, "Port": port, "Terminator": "CR", "TimeoutMs": "100"},
+	}
+	read := func(channel string) (int32, error) {
+		vals, err := drv.HandleReadCommands("gauge", protocols, []dsModels.CommandRequest{{
+			DeviceResourceName: "Channel" + channel,
+			Type:               common.ValueTypeInt32,
+			Attributes:         map[string]any{"readCommand": "P" + channel, "readRegex": `^VAL=(\d+)$`},
+		}})
+		if err != nil {
+			return 0, err
+		}
+		return vals[0].Int32Value()
 	}
 
-	// First command times out -> must NOT auto-resend, must NOT close TCP
-	if _, err := drv.HandleReadCommands("slow-dev", protocols, []dsModels.CommandRequest{{
-		DeviceResourceName: "Slow",
-		Type:               common.ValueTypeString,
-		Attributes:         map[string]any{"readCommand": "SLOW"},
-	}}); err == nil {
-		t.Fatal("expected timeout error")
+	if _, err := read("1"); err == nil {
+		t.Fatal("expected a timeout error for the slow first command")
 	}
-	if slowCount.Load() != 1 {
-		t.Fatalf("driver must never auto-resend messages: slowCount = %d, want 1", slowCount.Load())
+	if p1Count.Load() != 1 {
+		t.Fatalf("driver must never auto-resend a command: P1 sent %d times, want 1", p1Count.Load())
 	}
 
-	// Wait for the late reply to arrive in the socket buffer
-	time.Sleep(90 * time.Millisecond)
-
-	// Next command must drain STALE_LATE and read FRESH=42 on the SAME TCP connection
-	vals, err := drv.HandleReadCommands("slow-dev", protocols, []dsModels.CommandRequest{{
-		DeviceResourceName: "Fresh",
-		Type:               common.ValueTypeInt32,
-		Attributes:         map[string]any{"readCommand": "FAST", "readRegex": `^FRESH=(\d+)$`},
-	}})
-	if err != nil {
-		t.Fatalf("read after timeout failed: %v", err)
+	// No pause: the next commands go out while the late "VAL=1" is still on its way.
+	for _, ch := range []string{"2", "3", "1", "2", "3"} {
+		got, err := read(ch)
+		if err != nil {
+			t.Fatalf("read channel %s after timeout: %v", ch, err)
+		}
+		if want := ch; fmt.Sprint(got) != want {
+			t.Fatalf("channel %s returned %d: a reply was taken as the answer to another command", ch, got)
+		}
 	}
-	if v, _ := vals[0].Int32Value(); v != 42 {
-		t.Fatalf("Fresh = %d, want 42", v)
-	}
-	if connCount.Load() != 1 {
-		t.Fatalf("timeout must not tear down TCP socket: connCount = %d, want 1", connCount.Load())
+	if connCount.Load() != 2 {
+		t.Fatalf("a timeout must close the connection and the next read reconnect once: connCount = %d, want 2", connCount.Load())
 	}
 }
 

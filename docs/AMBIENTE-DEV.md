@@ -36,6 +36,8 @@ Nesse modo, o teste automático pula a verificação no broker externo local. Co
 
 Ao terminar, ou antes de trocar o modo do broker, execute `make down`. Ele remove os containers e os volumes do ambiente, inclusive o banco local.
 
+O simulador ASCII também pode imitar o TC-200, um controlador de temperatura fictício com as manias de instrumentos reais. Com `ASCII_PERSONA=tc200`, ele termina as mensagens com CR, manda uma saudação ao conectar (`ASCII_BANNER`, ligada por padrão) e um alarme espontâneo periódico (`ASCII_ALARM_EVERY`, 30 s por padrão, `0` desliga). O [laboratório de perfis](LABORATORIO-PROFILES.md) usa esse modo com `make lab-sim`.
+
 Use este ambiente para testar código com os [simuladores](../simulators/). Para exercitar o cadastro de um site ou o exportador opcional para TimescaleDB, use o ambiente do `edgex-fleet-config`, com acesso aos equipamentos ou ao banco de teste correspondente. Os dois ambientes usam os mesmos nomes de containers, então desligue um antes de iniciar o outro.
 
 [Início da wiki](README.md)

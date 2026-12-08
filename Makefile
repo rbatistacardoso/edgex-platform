@@ -1,4 +1,4 @@
-.PHONY: test up down smoke logs images push bundle version release up-remote
+.PHONY: test up down smoke logs images push bundle version release up-remote lab lab-sim
 
 # Dev = the production stack + a dev layer (builds, simulators, fake external broker).
 COMPOSE  = docker compose -f stack/compose.yaml -f dev/compose.override.yaml --env-file dev/dev.env
@@ -34,6 +34,23 @@ logs:
 
 version:
 	@echo $(VERSION)
+
+# ---- profile-lab: AI agents that write an ASCII profile while watching the wire ----
+# Defaults target the TC-200 simulator (make lab-sim). For real hardware set LAB_FLAGS=
+# (probing and writes off) or allow only read-only commands.
+
+LAB_INSTRUMENT ?= 127.0.0.1:9101
+LAB_PROFILE    ?= .profile-lab/tc200.yaml
+LAB_MANUAL     ?= device-services/device-ascii-stream/profile-lab/examples/tc200-manual.md
+LAB_FLAGS      ?= --probe-allow '\?$$'
+LAB_EXTRA      ?=
+
+lab:
+	cd device-services/device-ascii-stream && go build -o ../../bin/profile-lab ./profile-lab
+	bin/profile-lab run --instrument $(LAB_INSTRUMENT) --profile $(LAB_PROFILE) $(if $(LAB_MANUAL),--manual $(LAB_MANUAL)) $(LAB_FLAGS) $(LAB_EXTRA)
+
+lab-sim:
+	cd simulators/ascii-sim && ASCII_PERSONA=tc200 ASCII_ADDR=127.0.0.1:9101 go run .
 
 # ---- release: one version for every custom image + the stack bundle ----
 

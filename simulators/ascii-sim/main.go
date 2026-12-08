@@ -95,6 +95,20 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen %s: %v", addr, err)
 	}
+	persona := os.Getenv("ASCII_PERSONA")
+	if persona == "tc200" {
+		cfg, err := tc200ConfigFromEnv()
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("ascii-sim (persona tc200, banner=%v, alarm every %s) listening on %s", cfg.Banner, cfg.AlarmEvery, addr)
+		st := newTC200State()
+		acceptLoop(ln, func(c net.Conn) { serveTC200Conn(c, st, cfg) })
+		return
+	}
+	if persona != "" && persona != "generic" {
+		log.Fatalf("unknown ASCII_PERSONA %q (use generic or tc200)", persona)
+	}
 	log.Printf("ascii-sim listening on %s", addr)
 	st := &instrumentState{
 		temp:     "24.60",
@@ -103,6 +117,10 @@ func main() {
 		setpoint: "25.0",
 		relay:    "false",
 	}
+	acceptLoop(ln, func(c net.Conn) { serveConn(c, st) })
+}
+
+func acceptLoop(ln net.Listener, serve func(net.Conn)) {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -110,6 +128,6 @@ func main() {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		go serveConn(conn, st)
+		go serve(conn)
 	}
 }

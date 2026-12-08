@@ -4,6 +4,8 @@ EdgeX v4 device service for instruments that talk plain text over TCP: the servi
 
 Protocol name in device definitions: `ascii-tcp`.
 
+To write a profile for a new instrument with AI agents that watch the raw traffic, see [profile-lab](profile-lab/README.md).
+
 This file is the technical reference. For a plain-language explanation in Portuguese, with diagrams of reads, writes and the connection, see [COMO-FUNCIONA.md](COMO-FUNCIONA.md).
 
 ## Device configuration

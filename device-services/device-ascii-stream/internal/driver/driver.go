@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,6 +32,9 @@ const (
 	defaultReconnectInterval = 5 * time.Second
 	tcpKeepAliveInterval     = 15 * time.Second
 	maxFrameBytes            = 64 * 1024
+	// How long the pre-send check waits to see whether anything arrived. It adds about this
+	// much to each command when the connection is quiet, which is the normal case.
+	preSendCheckWindow = time.Millisecond
 )
 
 type asciiConfig struct {
@@ -615,8 +619,15 @@ func (tc *tcpClient) tryDial(ctx context.Context) error {
 	return nil
 }
 
-// The session owner consumes both an optional interim reply and the terminal reply
-// on the same socket, within a single exchange deadline.
+// exchange sends one command and returns the instrument's reply. The caller must hold the
+// device session, so no other command can use the connection meanwhile.
+//
+// Before sending, readyConn makes sure the connection is quiet and alive. After sending,
+// exchange reads one reply; if that reply matches pending (an interim answer such as
+// "PENDING"), it reads one more line on the same connection for the final answer. Sending
+// and both replies share one deadline: TimeoutMs, or less if the request budget runs out
+// first. If anything goes wrong after the command was sent, the connection is closed, so a
+// reply that arrives late can never be taken as the answer to the next command.
 func (tc *tcpClient) exchange(ctx context.Context, command string, pending *regexp.Regexp) (string, error) {
 	start := time.Now()
 	if tc.lc != nil {
@@ -632,10 +643,12 @@ func (tc *tcpClient) exchange(ctx context.Context, command string, pending *rege
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("command not sent: %w", err)
 	}
-	conn, reader, err := tc.snapshotConn()
+	conn, reader, err := tc.readyConn(ctx, deadline)
 	if err != nil {
 		return "", fmt.Errorf("command not sent: %w", err)
 	}
+	// From here on the whole exchange (send, interim reply, final reply) shares one deadline.
+	// This also replaces the short read deadline left behind by the pre-send check.
 	if err := conn.SetDeadline(deadline); err != nil {
 		tc.dropConn(conn)
 		return "", fmt.Errorf("command not sent: %w", err)
@@ -661,6 +674,90 @@ func (tc *tcpClient) exchange(ctx context.Context, command string, pending *rege
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return line, nil
+}
+
+// readyConn hands the caller a connection that is safe to send a command on.
+//
+// Replies carry no request ID, so the driver pairs them with commands by order: the next
+// line that arrives is taken as the answer to the command just sent. That only works if
+// the connection is quiet and alive at the moment of sending. readyConn checks this first:
+//
+//   - Text already waiting (an extra line, an echo, a greeting) cannot be the answer to a
+//     command that has not been sent yet. It is logged and thrown away, so it never shifts
+//     the replies of the commands that follow.
+//   - A connection the instrument or the network has already closed is replaced by a new
+//     one. This is safe even for writes, because nothing has been sent yet.
+//
+// It replaces the connection at most once per command. If the new connection is also
+// unusable, the command fails without being sent.
+func (tc *tcpClient) readyConn(ctx context.Context, deadline time.Time) (net.Conn, *bufio.Reader, error) {
+	for attempt := 1; ; attempt++ {
+		conn, reader, err := tc.snapshotConn()
+		if err != nil {
+			return nil, nil, err
+		}
+		discarded, err := checkBeforeSend(conn, reader)
+		if len(discarded) > 0 {
+			tc.logWarn("ascii-tcp %q discarded %d unexpected bytes received before sending a command: %q",
+				tc.name, len(discarded), preview(discarded))
+		}
+		if err == nil {
+			return conn, reader, nil
+		}
+		tc.dropConn(conn)
+		if attempt == 2 {
+			return nil, nil, fmt.Errorf("new connection also unusable: %w", err)
+		}
+		tc.logInfo("ascii-tcp %q connection unusable before sending (%v); reconnecting", tc.name, err)
+		// The reconnect must fit in the time this exchange has left.
+		dialCtx, cancel := context.WithDeadline(ctx, deadline)
+		dialErr := tc.tryDial(dialCtx)
+		cancel()
+		if dialErr != nil {
+			return nil, nil, fmt.Errorf("%v; reconnect failed: %w", err, dialErr)
+		}
+	}
+}
+
+// checkBeforeSend reads whatever the instrument sent while no command was waiting, without
+// waiting for more, and returns it so the caller can log and drop it. It returns an error
+// when the connection turns out to be closed or the instrument will not stop talking.
+func checkBeforeSend(conn net.Conn, reader *bufio.Reader) ([]byte, error) {
+	// A short read deadline turns each read below into a quick look: "is anything there?".
+	// It must lie in the future: with a deadline already in the past, Go gives up before
+	// asking the operating system, and bytes it has already received would go unseen.
+	if err := conn.SetReadDeadline(time.Now().Add(preSendCheckWindow)); err != nil {
+		return nil, err
+	}
+	var discarded []byte
+	for {
+		// Peek returns at once if the reader already holds bytes; otherwise it asks the
+		// connection and waits at most until the deadline above.
+		_, err := reader.Peek(1)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return discarded, nil // Quiet and alive: the normal case.
+		}
+		if err != nil {
+			// EOF or a reset: the instrument or the network closed the connection.
+			return discarded, fmt.Errorf("connection closed by the instrument or the network: %w", err)
+		}
+		waiting := reader.Buffered()
+		if len(discarded)+waiting > maxFrameBytes {
+			return discarded, fmt.Errorf("instrument sent more than %d bytes without being asked", maxFrameBytes)
+		}
+		chunk, _ := reader.Peek(waiting) // Cannot fail: these bytes are already in the reader.
+		discarded = append(discarded, chunk...)
+		_, _ = reader.Discard(waiting)
+	}
+}
+
+// preview shortens discarded text for the log, so a chatty instrument cannot flood it.
+func preview(b []byte) string {
+	const limit = 200
+	if len(b) > limit {
+		return string(b[:limit]) + "..."
+	}
+	return string(b)
 }
 
 func (tc *tcpClient) snapshotConn() (net.Conn, *bufio.Reader, error) {

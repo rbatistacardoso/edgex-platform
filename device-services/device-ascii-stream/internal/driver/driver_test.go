@@ -774,3 +774,178 @@ func TestWriteBatchUsesOneDeadlineAndReportsPartialCompletion(t *testing.T) {
 		t.Fatalf("batch deadlines: %v", rec.deadlines)
 	}
 }
+
+// An instrument that answers one command with two lines must not shift the replies of the
+// commands that follow. The extra line is checked both when it arrives together with the
+// reply (already buffered by the driver) and when it arrives a moment later (still waiting
+// on the connection).
+func TestExtraLineNeverAnswersTheNextCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		extraDelay time.Duration
+	}{
+		{"extra line in the same packet", 0},
+		{"extra line arrives later", 20 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go func(c net.Conn) {
+						defer c.Close()
+						r := bufio.NewReader(c)
+						for {
+							line, err := r.ReadString('\n')
+							if err != nil {
+								return
+							}
+							switch strings.TrimRight(line, "\r\n") {
+							case "P1":
+								if tc.extraDelay == 0 {
+									_, _ = io.WriteString(c, "1.20E-05\r\n9.99E-01\r\n")
+									continue
+								}
+								_, _ = io.WriteString(c, "1.20E-05\r\n")
+								time.Sleep(tc.extraDelay)
+								_, _ = io.WriteString(c, "9.99E-01\r\n")
+							case "P2":
+								_, _ = io.WriteString(c, "3.00E-03\r\n")
+							}
+						}
+					}(conn)
+				}
+			}()
+
+			host, port, _ := net.SplitHostPort(ln.Addr().String())
+			drv := NewDriver()
+			_ = drv.Initialize(nil)
+			t.Cleanup(func() { _ = drv.Stop(true) })
+			protocols := map[string]models.ProtocolProperties{
+				"ascii-tcp": {"Host": host, "Port": port, "Terminator": "CRLF", "TimeoutMs": "500"},
+			}
+			read := func(cmd string) string {
+				t.Helper()
+				vals, err := drv.HandleReadCommands("gauge", protocols, []dsModels.CommandRequest{{
+					DeviceResourceName: cmd,
+					Type:               common.ValueTypeString,
+					Attributes:         map[string]any{"readCommand": cmd},
+				}})
+				if err != nil {
+					t.Fatalf("read %s: %v", cmd, err)
+				}
+				s, _ := vals[0].StringValue()
+				return s
+			}
+
+			if got := read("P1"); got != "1.20E-05" {
+				t.Fatalf("P1 = %q, want 1.20E-05", got)
+			}
+			time.Sleep(tc.extraDelay + 50*time.Millisecond) // Let the extra line reach the driver.
+			if got := read("P2"); got != "3.00E-03" {
+				t.Fatalf("P2 = %q, want 3.00E-03: the extra line of P1 was taken as the answer", got)
+			}
+		})
+	}
+}
+
+// When the instrument closed the connection while it was idle (a reboot, for example), the
+// next command must go out on a new connection instead of failing. A write is used on
+// purpose: replacing the connection is safe because nothing had been sent yet.
+func TestClosedConnectionIsReplacedBeforeSending(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var connCount, setCount atomic.Int32
+	firstClosed := make(chan struct{})
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if connCount.Add(1) == 1 {
+				_ = conn.Close() // The instrument drops the first connection while idle.
+				close(firstClosed)
+				continue
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if strings.HasPrefix(line, "SET ") {
+						setCount.Add(1)
+						_, _ = io.WriteString(c, "OK\r\n")
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	drv := NewDriver()
+	_ = drv.Initialize(nil)
+	t.Cleanup(func() { _ = drv.Stop(true) })
+	protocols := map[string]models.ProtocolProperties{
+		"ascii-tcp": {"Host": host, "Port": port, "Terminator": "CRLF", "TimeoutMs": "500"},
+	}
+	if err := drv.AddDevice("relay", protocols, models.Unlocked); err != nil {
+		t.Fatalf("AddDevice: %v", err)
+	}
+	select {
+	case <-firstClosed:
+	case <-time.After(time.Second):
+		t.Fatal("background loop did not connect")
+	}
+	time.Sleep(50 * time.Millisecond) // Let the close reach the driver's side of the socket.
+
+	cv, _ := dsModels.NewCommandValue("Output", common.ValueTypeInt32, int32(1))
+	err = drv.HandleWriteCommands("relay", protocols, []dsModels.CommandRequest{{
+		DeviceResourceName: "Output",
+		Type:               common.ValueTypeInt32,
+		Attributes:         map[string]any{"writeTemplate": "SET {value}", "writeAckRegex": `^OK$`},
+	}}, []*dsModels.CommandValue{cv})
+	if err != nil {
+		t.Fatalf("write after idle close: %v", err)
+	}
+	if setCount.Load() != 1 || connCount.Load() != 2 {
+		t.Fatalf("SET sent %d times over %d connections, want once over 2", setCount.Load(), connCount.Load())
+	}
+}
+
+// An instrument that keeps talking without being asked cannot be cleaned up by discarding:
+// the check gives up after maxFrameBytes so the connection gets replaced.
+func TestPreSendCheckGivesUpOnEndlessChatter(t *testing.T) {
+	conn := chattyConn{}
+	discarded, err := checkBeforeSend(conn, bufio.NewReader(conn))
+	if err == nil || !strings.Contains(err.Error(), "without being asked") {
+		t.Fatalf("want a chatter error, got %v (discarded %d bytes)", err, len(discarded))
+	}
+}
+
+// chattyConn always has more text to read, like an instrument that never stops sending.
+// Only the two methods the pre-send check uses are implemented.
+type chattyConn struct{ net.Conn }
+
+func (chattyConn) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'X'
+	}
+	return len(p), nil
+}
+
+func (chattyConn) SetReadDeadline(time.Time) error { return nil }

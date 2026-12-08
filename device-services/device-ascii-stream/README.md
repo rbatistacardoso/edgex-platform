@@ -58,4 +58,10 @@ Connection:
 - A reply that does not arrive within `TimeoutMs` closes the connection, and the next request reconnects. A late reply can therefore never be taken as the answer to another command: it would arrive on a connection that no longer exists. The command is not resent.
 - The connection is also closed when the instrument closes it, the network resets it, or sending fails.
 - TCP keep-alive probes every 15 s detect a connection that died silently.
-- Caveat: a serial-to-TCP converter may still hold a late reply on its serial side and deliver it on the new connection, depending on the converter.
+- Caveat: a serial-to-TCP converter may still hold a late reply on its serial side and deliver it on the new connection, depending on the converter. The pre-send check below discards it only if it arrives before the next command.
+
+Pre-send check (before every command, about 1 ms, see [COMO-FUNCIONA.md](COMO-FUNCIONA.md#antes-de-cada-envio)):
+- Bytes already waiting on the connection cannot answer a command that has not been sent. They are discarded and logged as a warning (`discarded N unexpected bytes ...`), so an extra line, an echo or a greeting never shifts later replies onto the wrong command. The warning usually means the profile does not describe everything the instrument sends.
+- A connection the instrument or network already closed (for example after an instrument reboot) is replaced once before sending. This is safe for writes too, because nothing has been sent. If the new connection is also unusable, the request fails with `command not sent`.
+- More than 64 KiB of unsolicited data closes the connection instead of discarding forever.
+- Limit: bytes that arrive after the command was sent are still read as its reply.

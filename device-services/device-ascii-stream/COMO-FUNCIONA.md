@@ -35,6 +35,7 @@ sequenceDiagram
         alt Este comando já foi enviado neste pedido
             D->>D: Reaproveita a resposta
         else
+            D->>D: Olha a conexão antes de enviar (veja "Antes de cada envio")
             D->>I: P1 + fim de linha
             alt A resposta chega a tempo
                 I-->>D: 1.20E-05
@@ -63,6 +64,7 @@ sequenceDiagram
 
 7. **A conversa em si.** Para cada valor pedido:
    - **Se o mesmo comando já foi enviado neste mesmo pedido**, a resposta é reaproveitada. Alguns instrumentos devolvem várias informações numa única resposta (todos os canais de uma vez, por exemplo). Se cinco valores vêm da mesma resposta, o comando vai uma vez só e cada valor recorta o seu pedaço.
+   - Antes de enviar, olha rapidamente a conexão: joga fora qualquer texto que chegou sem ter sido pedido e, se o instrumento tiver desligado a conexão, abre uma nova. Os detalhes estão em "Antes de cada envio", abaixo.
    - Envia o comando (`P1` + delimitador configurado) e espera **uma** mensagem terminada de volta, até o tempo limite (com teto de tamanho para proteger a memória).
    - **Se a resposta não chega a tempo**, o driver desliga a conexão e devolve um erro. A pergunta não é repetida. O próximo pedido liga de novo (veja "A conexão", abaixo, para entender por quê).
    - Aplica o padrão para recortar o valor (`1.20E-05`).
@@ -125,4 +127,30 @@ Desligando, a resposta atrasada chega numa conexão que não existe mais e se pe
 
 A conexão também é fechada e reaberta quando quebra: o instrumento desligou, a rede caiu ou não foi possível enviar.
 
-Um cuidado que fica: quando o instrumento está ligado por um conversor serial→rede, o conversor pode guardar a resposta atrasada do lado serial e entregá-la na conexão nova. Isso depende do modelo do conversor.
+Um cuidado que fica: quando o instrumento está ligado por um conversor serial→rede, o conversor pode guardar a resposta atrasada do lado serial e entregá-la na conexão nova. Se ela chegar antes do próximo comando, a checagem descrita abaixo a descarta. Se chegar depois, o driver não tem como distingui-la da resposta certa. Isso depende do modelo do conversor.
+
+## Antes de cada envio
+
+As respostas não dizem a qual pergunta pertencem. O driver casa pergunta e resposta pela ordem: a próxima linha que chega é a resposta do comando que acabou de sair. Isso só dá certo se, no instante do envio, a conexão estiver **em silêncio** e **viva**. Por isso, antes de cada comando, o driver dá uma olhada rápida na conexão, de cerca de 1 milissegundo, sem esperar por nada.
+
+```mermaid
+flowchart TD
+    A[Vai enviar um comando] --> B{O que tem na conexão?}
+    B -->|Nada| E[Envia o comando]
+    B -->|Texto que ninguém pediu| C[Registra um aviso no log e joga o texto fora]
+    C --> E
+    B -->|O instrumento ou a rede fechou a conexão| D[Abre uma conexão nova]
+    D --> F{A nova conexão está boa?}
+    F -->|Sim| E
+    F -->|Não| G[Erro: comando não enviado]
+```
+
+**Texto que ninguém pediu.** Imagine um medidor que responde ao `P1` com duas linhas, `1.20E-05` e `9.99E-01`, quando o perfil espera uma só. O driver lê a primeira como resposta do `P1`, e a segunda fica parada na conexão. Sem a checagem, essa sobra viraria a resposta do `P2`, a do `P2` viraria a do `P3`, e assim por diante: todos os canais mostrariam valores trocados, sem nenhum erro. Com a checagem, a sobra é descartada antes do `P2` sair, e o log ganha um aviso `discarded N unexpected bytes` com o texto descartado. Esse aviso é sinal de que o perfil não descreve tudo o que o instrumento envia. O mesmo vale para eco de comandos e mensagens de boas-vindas.
+
+Descartar a sobra é seguro porque ela chegou antes de o comando sair: não pode ser a resposta dele. O driver descarta em vez de reconectar porque alguns equipamentos mandam uma mensagem de boas-vindas a cada conexão nova, e reconectar faria isso se repetir sem fim.
+
+**Conexão fechada pelo outro lado.** Quando o instrumento reinicia, ele fecha a conexão, mas o driver só percebe quando usa a conexão de novo. Antes, o primeiro pedido depois do reinício falhava com "resultado desconhecido". Agora a checagem percebe o fechamento antes do envio e abre uma conexão nova na hora. Isso vale também para escritas, porque nada foi enviado ainda: não há risco de executar o comando duas vezes. Se a conexão nova também não servir, o pedido falha com "comando não enviado".
+
+**Instrumento que não para de falar.** Se chegarem mais de 64 KiB sem ninguém pedir, o driver desiste de limpar, fecha a conexão e abre outra, para não ficar preso descartando texto.
+
+**O que a checagem não resolve.** Ela olha a conexão só no instante do envio. Uma linha extra que chega **depois** de o próximo comando sair ainda seria tomada como resposta dele. O mesmo acontece com uma mensagem de boas-vindas que chega logo depois de uma conexão nova, junto com o primeiro comando. A checagem diminui muito a chance do problema, mas o remédio definitivo é o perfil descrever exatamente o que o instrumento responde.

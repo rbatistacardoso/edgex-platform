@@ -67,7 +67,11 @@ services:
     image: edgexfoundry/core-common-config-bootstrapper:4.0.2
     container_name: edgex-core-common-config-bootstrapper
     hostname: edgex-core-common-config-bootstrapper
-    command: ["/core-common-config-bootstrapper", "--registry", "-cp=keeper.http://edgex-core-keeper:59890"]
+    # Run the binary directly. The image's entrypoint.sh keeps the container alive
+    # after success ("tail -f /dev/null"), so it would never count as "completed"
+    # and every service waiting on service_completed_successfully would stay "Created".
+    entrypoint: ["/core-common-config-bootstrapper"]
+    command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890"]
     restart: "no"
     depends_on:
       - core-keeper

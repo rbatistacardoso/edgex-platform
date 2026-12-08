@@ -1,47 +1,19 @@
 # Wiki do edgex-platform
 
-Esta é a documentação "para gente" deste repositório: explica, em português e sem depender de conhecer o código, o que cada programa faz e como se trabalha com ele. Para a referência técnica curta (comandos, configuração), veja o [README](../README.md) na raiz e o README de cada programa.
+Como uma leitura de pressão sai de um instrumento e chega a uma aplicação? No laboratório, um computador chamado **gateway** conversa com os equipamentos pela rede. Nele roda o EdgeX, um conjunto de programas que faz as leituras e as entrega a outros sistemas. Esta wiki acompanha esse caminho e mostra como experimentá-lo no seu computador.
 
-## Em uma frase
+## Conheça o gateway a partir de uma leitura
 
-Este repositório é **a oficina do software**: aqui se escrevem e testam os programas que nós mesmos fizemos para o EdgeX, e daqui eles são publicados, com número de versão, para os gateways usarem.
+1. [Siga uma leitura de pressão](VISAO-GERAL.md) para entender o que acontece entre o pedido de uma aplicação e a resposta do instrumento.
+2. [Abra o perfil do equipamento](PROFILES.md) para descobrir como o nome de uma medida se transforma em um comando que o instrumento entende.
+3. [Veja como o gateway recebe seu cadastro](CONFIGURACAO.md). É aqui que um modelo de instrumento ganha nome, endereço e um driver responsável por atendê-lo.
+4. [Acompanhe os programas em execução](PROGRAMAS.md) para entender quem conversa com o instrumento e quem leva a leitura até um broker MQTT ou banco de dados.
 
-## Por onde começar
+## Trabalhe com a plataforma
 
-| Página | Para quem quer saber... |
-|---|---|
-| [Visão geral](VISAO-GERAL.md) | o que tem neste repositório e como ele se encaixa com o `edgex-fleet-config` |
-| [Os programas](PROGRAMAS.md) | o que faz cada programa nosso: EtherNet/IP, texto (ASCII), config-sync e gravação no TimescaleDB |
-| [Profiles](PROFILES.md) | o que é um profile, o catálogo de instrumentos e o que cada programa espera encontrar nele |
-| [Ambiente de desenvolvimento](AMBIENTE-DEV.md) | como subir tudo no seu computador com equipamentos simulados e rodar o teste de ponta a ponta |
-| [Versões e publicação](VERSOES.md) | como uma mudança vira uma imagem publicada e chega aos gateways |
-| [Diagnóstico rápido](DIAGNOSTICO.md) | o que fazer quando os dados não estão chegando |
+- [Altere a coleta de um gateway](PROCEDIMENTOS.md) para acrescentar uma variável, preparar o pacote na sua máquina e conferir a leitura em produção.
+- [Experimente com simuladores](AMBIENTE-DEV.md) para ler e escrever sem precisar de um equipamento de bancada.
+- [Investigue uma leitura que parou de chegar](DIAGNOSTICO.md) para descobrir se ela parou no cadastro, na comunicação ou na entrega.
+- [Publique uma versão](VERSOES.md) para que a frota possa instalar a mudança nos gateways. As [decisões de arquitetura](adr/README.md) explicam por que a versão inclui os programas e a configuração que os faz funcionar juntos.
 
-Páginas sobre um programa ou instrumento específico ficam perto dele:
-- [Como funciona o device-ascii-stream](../device-services/device-ascii-stream/COMO-FUNCIONA.md)
-- [Material de referência do MKS 937A](instruments/mks-937a/README.md)
-- [Material de referência do R&S SML01](instruments/rs-sml01/README.md)
-- [Material de referência do Keysight 33521A](instruments/agilent-33521a/README.md)
-
-## Palavras que aparecem em todas as páginas
-
-- **EdgeX:** o conjunto de programas de código aberto que roda nos gateways. Ele conversa com os equipamentos, organiza as leituras e as envia para fora.
-- **Device service (programa de comunicação):** o programa que conversa com um tipo de equipamento, como "todos os CLPs EtherNet/IP".
-- **App service:** um programa que pega as leituras dentro do EdgeX e faz algo com elas, como enviar para um banco.
-- **Profile:** o "dicionário" de um tipo de equipamento: quais valores ele tem e onde cada um fica.
-- **Simulador:** um programa pequeno que finge ser um equipamento, para testar sem o equipamento real.
-- **Imagem:** o "pacote" pronto de um programa, com nome e versão (por exemplo `device-ethernetip:1.0.0`). É o que os gateways baixam.
-
-## O mapa do repositório
-
-```mermaid
-flowchart TD
-    R["edgex-platform"] --> DS["device-services/: programas de comunicação (EtherNet/IP, ASCII)"]
-    R --> AS["app-services/: programas que levam os dados para fora (TimescaleDB)"]
-    R --> CS["config-sync/: cadastra profiles e equipamentos; guarda o catálogo de profiles"]
-    R --> SIM["simulators/: equipamentos de mentira (Modbus, EtherNet/IP, ASCII)"]
-    R --> DEV["compose.dev.yaml e dev-config/: o ambiente de desenvolvimento"]
-    R --> SC["scripts/smoke_test.sh: teste de ponta a ponta"]
-    R --> MK["Makefile: testar, subir o ambiente, publicar versões"]
-    R --> D["docs/: esta wiki"]
-```
+Para adaptar um perfil, consulte os exemplos dos controladores de vácuo [MKS 937A](instruments/mks-937a/README.md) e [MKS 937B](instruments/mks-937b/README.md), do [gerador de sinais R&S SML01](instruments/rs-sml01/README.md) e do [gerador de formas de onda Keysight 33521A](instruments/agilent-33521a/README.md). Para navegar pelo código a partir da raiz, use o [README do repositório](../README.md).

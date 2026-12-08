@@ -1,31 +1,21 @@
-# Keysight (Agilent) 33521A: material de referência
+# Como o EdgeX conversa com o Keysight 33521A?
 
-Arquivos usados uma única vez para escrever o profile [`agilent-33521a.yaml`](../../../dev/profiles/agilent-33521a.yaml). O driver não lê nada daqui.
+O 33521A é um gerador de funções e formas de onda arbitrárias de um canal, até 30 MHz. O driver abre uma conexão diretamente com o instrumento na porta TCP 5025, termina cada linha com `LF` e aguarda a resposta por um segundo. Para transferir formas de onda longas, pode ser necessário aumentar `TimeoutMs` no cadastro.
 
-O 33521A é um gerador de funções e formas de onda arbitrárias de um canal, até 30 MHz. Ele fala direto pela rede (porta TCP 5025).
+O [perfil do 33521A](../../../dev/profiles/agilent-33521a.yaml) descreve 53 recursos com os nomes usados no [IOC EPICS](https://gitlab.cnpem.br/aro/device-iocs/agilent33521a-epics-ioc). O comando `AllReadbacks` reúne 24 leituras em um pedido ao EdgeX. As escritas acrescentam `;*OPC?` para que o instrumento confirme o fim da operação com `1`, como no [gerador SML01](../rs-sml01/README.md).
 
-- `agilent33521a.proto` e `agilent33521a.db`: protocolo StreamDevice e banco de dados do IOC EPICS [`agilent33521a-epics-ioc`](https://gitlab.cnpem.br/aro/device-iocs/agilent33521a-epics-ioc). O profile tem **só os comandos que o IOC usa** (53 valores, um por record, com o mesmo nome do PV). Ficaram de fora `Save-Cmd` e `SaveTrg`, que são do autosave do IOC e não falam com o instrumento.
-- Manual do fabricante (não fica no git; guarde uma cópia local nesta pasta se quiser): *Keysight 33500 Series Waveform Generator — Operating and Service Guide*. Todos os comandos do IOC foram conferidos nele.
+## Como o perfil trata o valor de um ajuste?
 
-## Como o profile conversa com o gerador
+No protocolo SCPI, um ponto e vírgula separa dois comandos na mesma linha. Por isso o perfil confere a entrada antes de montar o texto que o instrumento vai receber.
 
-- Cada linha termina com LF e o gerador tem 1 segundo para responder, como no IOC. Aumente o `TimeoutMs` se for enviar formas de onda longas.
-- Cada escrita termina com `;*OPC?`, e o gerador responde `1` quando terminou (o mesmo motivo explicado no [SML01](../rs-sml01/README.md)).
-- Os limites mínimo e máximo de cada ajuste numérico são os do IOC (`DRVL`/`DRVH`). O instrumento pode ser mais restritivo conforme a frequência e a carga (por exemplo, ±5 V em 50 Ω).
-- `AllReadbacks` lê as 24 leituras de uma vez e pode ser usado em leituras automáticas.
+- Para escolher a função da onda, use uma das opções `SIN`, `SQU`, `TRI`, `RAMP`, `PULS`, `PRBS`, `NOIS`, `ARB` ou `DC`. O espaçamento da varredura aceita `LIN` ou `LOG`. As sequências pseudoaleatórias disponíveis são `PN7`, `PN9`, `PN11`, `PN15`, `PN20` e `PN23`.
+- Para carregar um arquivo, o perfil põe o caminho entre aspas. Ele permite barras invertidas no caminho e rejeita aspas e caracteres de controle na entrada. Para enviar os próprios pontos a `ArbitraryLoadWfmData-Cmd`, use um nome seguido dos valores separados por vírgula, como `minhaOnda,0.1,-0.5,1`. O campo rejeita ponto e vírgula.
+- Para limpar a memória, `ClearMemory-Cmd` exige `true`. Os limites numéricos dos ajustes vêm dos campos `DRVL` e `DRVH` do IOC. Frequência e carga podem restringir ainda mais o que o gerador aceita, como o limite de ±5 V em 50 Ω.
 
-## Proteção contra comandos "encaixados"
+## De onde vêm os comandos e as unidades?
 
-No SCPI, `;` separa comandos numa mesma linha. Sem cuidado, alguém poderia escrever `SIN;*RST` num campo de texto e resetar o gerador. O profile confere o texto antes de enviar:
+O [protocolo StreamDevice](agilent33521a.proto) mostra os comandos e os [registros do IOC](agilent33521a.db) mostram como os operadores os utilizavam. A referência do fabricante é o *Keysight 33500 Series Waveform Generator — Operating and Service Guide*, consultado localmente.
 
-- **Escolhas** (`WfmFunction-Sel`, `SweepSpacing-Sel`, `PRBSSeqType-Sel`) só aceitam as opções do IOC, na forma curta do SCPI: `SIN`, `SQU`, `TRI`, `RAMP`, `PULS`, `PRBS`, `NOIS`, `ARB`, `DC`; `LIN`, `LOG`; `PN7` a `PN23`.
-- **Nomes de arquivo** vão entre aspas e não podem conter aspas nem caracteres de controle. Caminhos com `\` (como `INT:\BUILTIN\EXP_RISE.ARB`) funcionam.
-- **Dados de forma de onda** (`ArbitraryLoadWfmData-Cmd`) são o nome seguido dos pontos separados por vírgula, por exemplo `minhaOnda,0.1,-0.5,1`, e não podem conter `;`.
-- `ClearMemory-Cmd` só age com `true`.
+Dois detalhes ajudam a comparar os arquivos. O perfil usa `bps` tanto para ajustar quanto para ler `PRBSBitRate`, corrigindo a unidade `s` do ajuste no IOC. O IOC também usa um campo chamado `INP` para enviar `ArbitraryLoadWfmData-Cmd`. No perfil, essa operação é uma escrita. Os registros `Save-Cmd` e `SaveTrg` cuidavam da persistência interna do IOC e ficaram fora da interface do instrumento.
 
-Um valor recusado faz a escrita falhar antes de qualquer coisa chegar ao instrumento.
-
-## Problemas encontrados no IOC
-
-- **`PRBSBitRate-SP` tem unidade `s`**; o certo é `bps` (a leitura `-RB` já usa `bps`). O profile usa `bps` nos dois.
-- **`ArbitraryLoadWfmData-Cmd` usa o campo `INP`** num record que só envia dados. Funciona no IOC, mas é estranho. Não afeta o profile.
+[Entender o perfil e a validação das escritas](../../PROFILES.md) · [Início da wiki](../../README.md)

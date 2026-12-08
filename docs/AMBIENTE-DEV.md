@@ -1,103 +1,41 @@
-# Ambiente de desenvolvimento
+# Como experimentar o gateway sem instrumentos reais?
 
-Esta página explica como subir o EdgeX completo no seu computador, com equipamentos simulados, e como rodar os testes. Volte à [página inicial](README.md) para os outros assuntos.
+Você pode pedir uma medida ao EdgeX no seu computador e receber a resposta de um simulador. O teste usa o mesmo [Compose dos gateways](../stack/compose.yaml). Uma [configuração adicional](../dev/compose.override.yaml) constrói os programas a partir do código local e liga três simuladores. O primeiro responde como um medidor Modbus, o segundo como um CLP CompactLogix e o terceiro como um instrumento que recebe comandos de texto.
 
-## O que sobe
+## Ligue o ambiente e acompanhe uma leitura
 
-`make up` liga, no seu computador, um EdgeX parecido com o de um gateway, mas com duas diferenças: os nossos programas são construídos na hora a partir do código desta pasta, e os equipamentos são simuladores.
-
-```mermaid
-flowchart LR
-    subgraph sims["Simuladores"]
-        MS["modbus-sim"]
-        ES["ethernetip-sim"]
-        AS["ascii-sim"]
-    end
-    subgraph edgex["EdgeX de desenvolvimento"]
-        DS["Programas de comunicação (construídos do código local)"]
-        BUS(("Barramento interno"))
-        MQ["app-mqtt-export"]
-    end
-    EXT["external-mqtt-broker: imita o broker da empresa"]
-    MS --> DS
-    ES --> DS
-    AS --> DS
-    DS --> BUS --> MQ --> EXT
-```
-
-Os equipamentos de teste estão em `dev-config/devices.yaml`, e os profiles deles em `dev/profiles/`.
-
-## Os comandos
-
-Rodar os testes de cada programa (não precisa do EdgeX ligado):
+Na raiz do repositório, execute os comandos abaixo em sequência. Os testes unitários usam Go. Para subir os serviços, você precisa do Docker com Compose. O teste de ponta a ponta também usa Bash, curl e Python 3.
 
 ```bash
 make test
-```
-
-Ligar o ambiente:
-
-```bash
 make up
-```
-
-Rodar o teste de ponta a ponta:
-
-```bash
 make smoke
 ```
 
-Acompanhar os logs dos nossos programas:
+O primeiro comando testa os programas isoladamente. O segundo inicia o gateway local. O [roteiro executado por make smoke](../scripts/smoke_test.sh) espera o [sync](CONFIGURACAO.md) terminar, procura os três equipamentos no cadastro e pede leituras e escritas a cada um. Por exemplo, ele muda o ajuste do instrumento ASCII para `42.5` e lê o valor de volta. Por fim, espera uma mensagem de cada simulador no broker que faz o papel da planta. Se uma etapa falhar, comece o [diagnóstico](DIAGNOSTICO.md) por ela.
+
+Para ver quais equipamentos e leituras estão agendados, abra o [devices.yaml de desenvolvimento](../dev/devices.yaml). Você também pode acompanhar os serviços com `make logs` ou abrir a interface do EdgeX em `http://localhost:4000`.
+
+## Onde observar as mensagens MQTT?
+
+Com `make up`, o broker interno do EdgeX fica acessível no seu computador pela porta 1884. A porta 1883 leva ao segundo broker, chamado `external-mqtt-broker`. Uma mensagem recebida ali já passou pelo exportador. Para esperar a próxima entrega por até 15 segundos, use:
 
 ```bash
-make logs
+docker exec external-mqtt-broker mosquitto_sub -t 'lab-dev/#' -v -C 1 -W 15
 ```
 
-Desligar e apagar tudo, inclusive o banco:
-
-```bash
-make down
-```
-
-## O teste de ponta a ponta (`make smoke`)
-
-Ele confere o caminho inteiro, do simulador até o broker "externo", para os três tipos de comunicação:
-
-```mermaid
-flowchart TD
-    A["1. O config-sync terminou sem erro"] --> B["2. Os três equipamentos estão cadastrados"]
-    B --> C["3. Lê e escreve em cada um (Modbus, EtherNet/IP, texto)"]
-    C --> D["4. As leituras automáticas chegaram ao broker externo"]
-    D --> E["5. Teste aprovado"]
-```
-
-Se um passo falha, o teste para ali e mostra o motivo. O roteiro para investigar está em [DIAGNOSTICO.md](DIAGNOSTICO.md).
-
-## Os dois brokers MQTT
-
-| Broker | Papel | Endereço no seu computador |
-|---|---|---|
-| `external-mqtt-broker` | Imita o broker da empresa, para onde o `app-mqtt-export` envia | `localhost:1883` |
-| `mqtt-broker` | O barramento interno do EdgeX, útil para ver o que os programas publicam | `localhost:1884` |
-
-Para enviar para um broker real em vez do de imitação:
+Para testar com o broker do laboratório, use o comando abaixo no lugar de `make up`. Substitua o endereço por um que o container consiga alcançar. Dentro dele, `localhost` aponta para o próprio container.
 
 ```bash
 make up-remote MQTT_EXPORT_BROKER=tcp://broker.exemplo.com:1883
 ```
 
-O endereço é resolvido de dentro do container, então `localhost` não aponta para o seu computador. Rode `make down` antes de trocar entre os dois modos.
+Nesse modo, o teste automático pula a verificação no broker externo local. Confira a entrega no broker escolhido, nos tópicos abaixo de `lab-dev/bench-01/gw-01/`.
 
-## E o app-timescale-export?
+## Quando desligar e quando testar com a frota?
 
-Ele não faz parte deste ambiente, porque precisa de um banco TimescaleDB. Os testes dele (`make test`) não precisam de banco. Para testá-lo de ponta a ponta, use o `make` do `edgex-fleet-config` com o programa opcional `timescale` ligado e um TimescaleDB de teste (o roteiro está no `TODO.md` de lá).
+Ao terminar, ou antes de trocar o modo do broker, execute `make down`. Ele remove os containers e os volumes do ambiente, inclusive o banco local.
 
-## Ambiente de desenvolvimento ou "rodar um gateway"?
+Use este ambiente para testar código com os [simuladores](../simulators/). Para exercitar o cadastro de um site ou o exportador opcional para TimescaleDB, use o ambiente do `edgex-fleet-config`, com acesso aos equipamentos ou ao banco de teste correspondente. Os dois ambientes usam os mesmos nomes de containers, então desligue um antes de iniciar o outro.
 
-| | `make up` aqui | `make run` no `edgex-fleet-config` |
-|---|---|---|
-| Para quê | Desenvolver e testar os programas | Ver um gateway de verdade funcionando antes do deploy |
-| Equipamentos | Simuladores | Os do site escolhido (os reais, que normalmente não estão na sua rede) |
-| Programas | Construídos do código local | Construídos daqui, com os nomes e versões que o gateway usa |
-
-Os dois usam os mesmos nomes de containers, então só um pode estar ligado de cada vez.
+[Início da wiki](README.md)

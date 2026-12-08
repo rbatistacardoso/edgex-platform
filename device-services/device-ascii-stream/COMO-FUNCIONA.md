@@ -51,7 +51,7 @@ sequenceDiagram
 
 1. **O EdgeX pede os dados.** Pode ser um agendamento ("leia a pressão a cada 5 segundos") ou alguém consultando pela API. O pedido diz: "do equipamento X, quero os valores A, B e C".
 
-2. **O driver confere a configuração.** Endereço IP, porta, que caractere marca o fim de linha e quanto tempo esperar pela resposta. Se algo estiver errado, ele já devolve um erro.
+2. **O driver confere a configuração.** Endereço IP, porta, qual delimitador marca o fim de mensagem (como quebra de linha ou `;FF` no modo `SEMICOLON_FF`) e quanto tempo esperar pela resposta. Se algo estiver errado, ele já devolve um erro.
 
 3. **O driver prepara a lista de tarefas.** Para cada valor pedido, anota qual comando enviar e qual padrão usar para recortar a resposta.
 
@@ -63,7 +63,7 @@ sequenceDiagram
 
 7. **A conversa em si.** Para cada valor pedido:
    - **Se o mesmo comando já foi enviado neste mesmo pedido**, a resposta é reaproveitada. Alguns instrumentos devolvem várias informações numa única resposta (todos os canais de uma vez, por exemplo). Se cinco valores vêm da mesma resposta, o comando vai uma vez só e cada valor recorta o seu pedaço.
-   - Envia o comando (`P1` + fim de linha) e espera **uma** linha de volta, até o tempo limite.
+   - Envia o comando (`P1` + delimitador configurado) e espera **uma** mensagem terminada de volta, até o tempo limite (com teto de tamanho para proteger a memória).
    - **Se a resposta não chega a tempo**, o driver desliga a conexão e devolve um erro. A pergunta não é repetida. O próximo pedido liga de novo (veja "A conexão", abaixo, para entender por quê).
    - Aplica o padrão para recortar o valor (`1.20E-05`).
    - Converte para o tipo certo: número, texto ou verdadeiro/falso.
@@ -80,10 +80,10 @@ sequenceDiagram
 
     E->>D: Escreva 5 no valor R
     D->>D: Monta o comando a partir do modelo ("SET {value}" vira "SET 5")
-    D->>D: Recusa se tiver quebra de linha
+    D->>D: Recusa se tiver CR, LF ou o delimitador
     Note over D: Espera a vez
-    D->>I: SET 5 + fim de linha
-    I-->>D: Uma linha de resposta (sempre lida)
+    D->>I: SET 5 + delimitador
+    I-->>D: Uma resposta terminada (sempre lida)
     opt O profile define a resposta esperada
         D->>D: Confere se a resposta bate, senão é erro
     end
@@ -92,7 +92,7 @@ sequenceDiagram
 
 É parecida com a leitura, com três cuidados a mais:
 - O comando é **montado** a partir de um modelo. Por exemplo, `SET {value}` vira `SET 5` quando você escreve 5.
-- Se o valor tiver uma quebra de linha, o driver **recusa**. Do contrário, alguém poderia esconder um segundo comando dentro do valor.
+- Se o valor ou comando montado contiver CR, LF ou o delimitador configurado (como `;FF`), o driver **recusa**. Do contrário, alguém poderia esconder um segundo comando dentro do valor.
 - O driver **nunca reenvia** uma escrita sozinho. Se ele mandou "ligar relé" e a resposta não veio, não dá para saber se o instrumento recebeu. Repetir às cegas pode ser perigoso, então essa decisão fica com quem pediu.
 
 ## A conexão

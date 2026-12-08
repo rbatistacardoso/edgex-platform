@@ -9,7 +9,7 @@ The table layout lives in configuration, not in code: `InsertSQL` is any stateme
 | Key | Meaning |
 |---|---|
 | `Host`, `Port`, `Database` | Database address |
-| `SSLMode` | libpq `sslmode` (`disable`, `require`, `verify-full`, ...). Default `require` |
+| `SSLMode` | libpq `sslmode` (`disable`, `require`, `verify-full`, ...). Default `require` (encrypts transport without verifying server certificates; for production over untrusted networks, use `verify-full` and mount the CA certificate) |
 | `SecretName` | Secret holding `username` and `password` (`Writable.InsecureSecrets.<name>` when the secret store is off) |
 | `ConnectTimeout` | Connection and write timeout, e.g. `5s` |
 | `InsertSQL` | Statement run per reading, with `$1..$N` |
@@ -22,7 +22,7 @@ Fields: `time` (reading origin, UTC), `plant`, `area`, `ipc` (from the `SITE_*` 
 
 ## Failures and store-and-forward
 
-The service connects on the first write, so it starts and keeps running while the database is down. When a write fails it hands the event to the SDK store-and-forward (`Writable.StoreAndForward`): the event is saved in the EdgeX database and retried every `RetryInterval`, at most `MaxRetryCount` times (`0` = forever). With store-and-forward disabled, a failed write is lost.
+The service connects on the first write, so it starts and keeps running while the database is down. When a write fails with a transient/connection error it hands the event to the SDK store-and-forward (`Writable.StoreAndForward`): the event is saved in the EdgeX database and retried every `RetryInterval`, at most `MaxRetryCount` times (`0` = forever). Permanent PostgreSQL data/schema errors (`22xxx`, `23xxx`, `42601`, `42703`, `42804`, `42883`) are logged and not retried so they cannot block the queue. With store-and-forward disabled, a failed write is lost.
 
 ## Build and test
 

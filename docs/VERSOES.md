@@ -1,47 +1,19 @@
-# Versões e publicação
+# Como uma mudança chega aos gateways?
 
-Esta página explica como uma mudança no código vira uma imagem publicada e chega aos gateways, e por que as regras são essas. Volte à [página inicial](README.md) para os outros assuntos.
+A frota precisa saber exatamente quais programas e arquivos instalar juntos. Por isso o [manifesto](../stack/manifest.yaml) atribui um número à plataforma inteira. Esse número identifica as imagens próprias, o Compose e os arquivos de configuração. As versões das imagens oficiais do EdgeX já vêm fixadas no Compose.
 
-## A regra: uma versão publicada nunca é refeita
+Cada versão publicada deve continuar identificando o mesmo conteúdo. Um gateway que já baixou uma imagem pode reutilizar a cópia local. Se alguém substituir a imagem publicada sob o mesmo número, dois gateways que dizem usar a mesma versão poderão executar códigos diferentes.
 
-Cada imagem tem nome e versão, como `device-ethernetip:1.0.0`. Depois de publicada, aquela versão nunca é construída de novo. Se o programa mudou, ele ganha um número novo.
+## Escolha a versão e prepare a publicação
 
-O motivo: os gateways só baixam uma imagem se ainda não tiverem uma com aquele nome e versão. Se a `1.0.0` fosse refeita com código novo, quem já tem a `1.0.0` antiga nunca baixaria a nova, e a frota ficaria com programas diferentes sob o mesmo número, sem ninguém perceber.
+Use o formato `maior.menor.correção`. Aumente a correção para um conserto que mantém a forma de usar a plataforma. Aumente a menor ao acrescentar uma função compatível. Aumente a maior quando a frota precisar adaptar sua configuração para atualizar. A [decisão sobre a versão única](adr/ADR-001-one-stack-release.md) explica por que o stack, os arquivos compartilhados e as imagens andam juntos.
 
-## Como publicar
+1. Atualize `version` no manifesto e confira o registry de destino. Execute os [testes locais](AMBIENTE-DEV.md) e faça commit da mudança. No commit que será publicado, `make version` deve mostrar o número escolhido.
+2. Rode `make release`. O [Makefile](../Makefile) exige uma árvore de trabalho limpa e uma tag local ainda livre. Ele constrói e publica as imagens de `device-ethernetip`, `device-ascii-stream`, `edgex-config-sync` e `app-timescale-export`. Depois empacota o conteúdo de `stack/` em `dist/edge-stack-X.Y.Z.tar.gz` e cria a tag local `vX.Y.Z`.
+3. Envie a tag ao GitLab com `git push origin vX.Y.Z`, substituindo o exemplo pela versão publicada. No repositório `edgex-fleet-config`, atualize `STACK_VERSION` em `fleet.env` (e copie o `compose.yaml` do bundle se a topologia mudou). Teste o deploy em um gateway antes de ampliar a atualização.
 
-Com o código testado e tudo commitado:
+## Por que o exportador também registra a versão do SDK?
 
-```bash
-make release VERSION=1.1.0
-```
+Quando o exportador precisa guardar eventos para tentar a entrega mais tarde, a biblioteca do EdgeX verifica a versão das tabelas usadas para isso. Sem saber com qual versão da biblioteca foi construído, o programa pode interpretar as tabelas como incompatíveis e falhar ao iniciar. O [Dockerfile do exportador](../app-services/app-timescale-export/Dockerfile) lê a versão do SDK no `go.mod` e grava essa informação no executável. O processo de publicação também fornece a versão do próprio programa. Preserve as duas se mudar o modo de construir a imagem.
 
-```mermaid
-flowchart TD
-    A{"Tudo commitado?"} -- não --> X["Para: commite primeiro"]
-    A -- sim --> B{"Essa versão já foi publicada?"}
-    B -- sim --> Y["Para: escolha outro número"]
-    B -- não --> C["Constrói as quatro imagens com essa versão"]
-    C --> D["Envia para o registry"]
-    D --> E["Marca o commit com a etiqueta v1.1.0"]
-```
-
-As quatro imagens publicadas juntas, sempre com o mesmo número, são: `device-ethernetip`, `device-ascii-stream`, `edgex-config-sync` e `app-timescale-export`.
-
-Depois:
-1. Envie a etiqueta para o GitLab (`git push origin v1.1.0`).
-2. No `edgex-fleet-config`, troque as versões no `compose.yaml`.
-3. Faça o deploy em um gateway primeiro e, se tudo der certo, no resto.
-
-## Qual número escolher
-
-O formato é `maior.menor.correção`:
-- **correção** (`1.0.0` → `1.0.1`): corrigiu um problema sem mudar como se usa;
-- **menor** (`1.0.0` → `1.1.0`): acrescentou algo, e o que já funcionava continua funcionando igual;
-- **maior** (`1.0.0` → `2.0.0`): algo que já existia mudou de um jeito que exige mudar profiles ou configuração.
-
-## Um cuidado do app-timescale-export
-
-O store-and-forward do EdgeX guarda seus dados em tabelas que têm versão, e só funciona se o programa souber a versão da biblioteca do EdgeX com que foi construído. Sem essa informação, ele acha que as tabelas são "de uma versão mais nova" e o store-and-forward não inicia: nenhuma leitura é gravada.
-
-Isso aconteceu no primeiro teste de ponta a ponta. A construção da imagem (o `Dockerfile` do programa) agora lê essa versão do `go.mod` e a grava no programa automaticamente, e `make release` grava também o número da versão do próprio programa. Se um dia a imagem for construída de outro jeito, essas duas informações precisam continuar sendo passadas.
+[Início da wiki](README.md)

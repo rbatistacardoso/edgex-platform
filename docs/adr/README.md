@@ -1,9 +1,8 @@
-# Architecture Decision Records — edgex-platform
+# Why the gateway works this way
 
-Decisions about the edge stack: what runs on a gateway and the contract its configuration follows.
-Plant configuration, rollout and operations: `edgex-fleet-config/docs/adr/`.
+These architecture decision records explain choices that affect every gateway. Both decisions were accepted on 5 December 2026.
 
-| ID | Title | Status |
-| :--- | :--- | :--- |
-| [ADR-001](ADR-001-one-stack-release.md) | One stack release: single production topology, one version | Accepted |
-| [ADR-002](ADR-002-config-sync-owns-the-contract.md) | config-sync is generic and owns the configuration contract | Accepted |
+- [ADR-001](ADR-001-one-stack-release.md) explains why a release includes the Compose file, settings and images together, and how development exercises the same setup.
+- [ADR-002](ADR-002-config-sync-owns-the-contract.md) explains who supplies equipment profiles and where to check that a driver can use them.
+
+For rollout procedures and plant operations, see `README.md` and `docs/DEPLOY.md` in `edgex-fleet-config`. For the operating guides in Portuguese, return to the [platform wiki](../README.md).

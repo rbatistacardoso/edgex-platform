@@ -1,74 +1,21 @@
-# Visão geral
+# Como o gateway lê um instrumento?
 
-Esta página explica o que existe neste repositório e como ele se relaciona com o `edgex-fleet-config`. Volte à [página inicial](README.md) para os outros assuntos.
+Imagine que você quer saber a pressão no canal 1 de um controlador MKS 937A. Para o operador, basta identificar o controlador e pedir a pressão. Para o equipamento, o pedido precisa chegar pela conexão certa, escrito no formato que ele entende. É no gateway que o EdgeX faz essa tradução.
 
-## O EdgeX e o que nós acrescentamos
+## Da pergunta à resposta
 
-O EdgeX já vem com muita coisa pronta: o cadastro de equipamentos, o barramento interno, o envio por MQTT e programas de comunicação para protocolos comuns, como o Modbus. Usamos tudo isso **sem alterar**.
+1. Uma aplicação pede a leitura de `Channel1Pressure` pelo nome do equipamento. O serviço de comandos do EdgeX (`core-command`) encaminha o pedido ao programa responsável por aquele equipamento.
+2. Esse programa, chamado *device service* ou driver, usa o endereço do cadastro para encontrar o instrumento. No [perfil do MKS 937A](../dev/profiles/mks-937a.yaml), ele encontra o texto que deve enviar para ler o canal 1, `P1`, e a regra para interpretar a resposta.
+3. O controlador pode responder com uma pressão, como `1.2E-05`, ou com um estado, como `NOGAUGE!`. O perfil preserva a resposta como texto para que a aplicação também consiga mostrar quando não há sensor.
 
-O que não existia pronto, nós escrevemos aqui:
+O gateway também pode coletar dados em intervalos definidos no cadastro. Nesse caso o driver publica as leituras no **barramento interno**, por onde os programas do EdgeX trocam mensagens. O exportador MQTT recebe o evento e o envia ao broker da planta, o servidor ao qual outras aplicações se conectam para receber os dados. Veja [quem participa da coleta e da entrega](PROGRAMAS.md).
 
-```mermaid
-flowchart LR
-    subgraph pronto["Já vem com o EdgeX (usamos sem alterar)"]
-        MB["device-modbus"]
-        CORE["Cadastro, comandos, barramento, configuração"]
-        MQ["Envio por MQTT"]
-        RE["Serviço de regras (eKuiper)"]
-    end
-    subgraph nosso["Feito por nós (este repositório)"]
-        EIP["device-ethernetip: CLPs Allen-Bradley"]
-        ASC["device-ascii-stream: instrumentos que falam por texto"]
-        CS["edgex-config-sync: cadastro automático a cada deploy"]
-        TS["app-timescale-export: gravação no TimescaleDB"]
-    end
-```
+## De onde vêm os programas e os endereços?
 
-| Programa | Por que precisamos dele |
-|---|---|
-| `device-ethernetip` | O EdgeX não tem um programa oficial para CLPs Allen-Bradley (CompactLogix) |
-| `device-ascii-stream` | Instrumentos de laboratório, como os medidores de vácuo MKS, conversam por linhas de texto. Não há programa oficial para isso que seja configurável só pelo profile |
-| `edgex-config-sync` | Sem ele, cada equipamento teria que ser cadastrado à mão pela API. Com ele, o cadastro segue um arquivo (`devices.yaml`) e é refeito a cada deploy |
-| `app-timescale-export` | O EdgeX não tem um programa oficial que grave em PostgreSQL/TimescaleDB |
+Neste repositório, o [arquivo Compose](../stack/compose.yaml) descreve os serviços que o gateway pode executar e como eles se conectam. Alguns já vêm do EdgeX, como o cadastro de equipamentos, o serviço de comandos e o driver Modbus. Aqui também mantemos os drivers para instrumentos de texto e CLPs CompactLogix. Cada gateway ativa os drivers usados pelos seus equipamentos.
 
-Cada um está explicado em [PROGRAMAS.md](PROGRAMAS.md).
+Quem instala a plataforma é o repositório `edgex-fleet-config`. Ele escolhe uma versão publicada, fornece os perfis de produção e descreve os instrumentos de cada gateway. Dois laboratórios podem usar a mesma versão e ter controladores em endereços diferentes. A [ferramenta de configuração](CONFIGURACAO.md) lê esses arquivos no gateway e registra os instrumentos no EdgeX.
 
-## Dois repositórios, dois papéis
+Para experimentar esse caminho, siga o [guia de desenvolvimento](AMBIENTE-DEV.md). Se a mudança precisar chegar à frota, veja [como publicar uma versão](VERSOES.md).
 
-```mermaid
-flowchart LR
-    subgraph plat["edgex-platform (este)"]
-        COD["Código e testes"]
-        SIMS["Simuladores e ambiente de desenvolvimento"]
-        CAT["Catálogo de profiles de instrumentos"]
-        REL["make release"]
-    end
-    REG[("Registry de imagens")]
-    subgraph fleet["edgex-fleet-config"]
-        CMP["compose.yaml escolhe as versões"]
-        CFG["Equipamentos e configuração de cada gateway"]
-    end
-    GW["Gateways"]
-    COD --> REL --> REG --> GW
-    CMP --> GW
-    CFG --> GW
-    CAT -. "copiado e adaptado quando útil" .-> CFG
-```
-
-- **Aqui** se escreve, testa e publica o software. Nada daqui vai para um gateway diretamente: só as imagens publicadas.
-- O **edgex-fleet-config** decide qual versão de cada imagem os gateways usam e descreve os equipamentos de cada gateway.
-- O **catálogo de profiles** daqui é um ponto de partida para quem usa os programas. Os profiles que rodam em produção vivem no `edgex-fleet-config` e podem ser diferentes de propósito.
-
-## O caminho de uma mudança
-
-```mermaid
-flowchart LR
-    A["Mudança no código"] --> B["make test"]
-    B --> C["make up e make smoke: teste com simuladores"]
-    C --> D["Commit"]
-    D --> E["make release VERSION=x.y.z"]
-    E --> F["edgex-fleet-config: troca a versão no compose.yaml"]
-    F --> G["Deploy em um gateway, depois no resto"]
-```
-
-Os passos de teste estão em [AMBIENTE-DEV.md](AMBIENTE-DEV.md), e os de publicação em [VERSOES.md](VERSOES.md).
+[Início da wiki](README.md)

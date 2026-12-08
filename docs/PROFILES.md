@@ -1,58 +1,29 @@
-# Profiles
+# Como um perfil ensina o driver a ler uma medida?
 
-Esta página explica o que é um profile, o que cada programa de comunicação espera encontrar nele e para que serve o catálogo deste repositório. Volte à [página inicial](README.md) para os outros assuntos.
+Abra o [perfil do MKS 937A](../dev/profiles/mks-937a.yaml) e procure por `Channel1Pressure`. Esse é o nome que uma aplicação usa para pedir a pressão do canal 1. Na mesma entrada, `readCommand` contém `P1`, o texto que o controlador espera receber. Já `readRegex` indica o trecho da resposta que o driver deve devolver. É por isso que um único driver de texto consegue atender instrumentos com comandos diferentes.
 
-## O que é
+## O que entra no perfil?
 
-Um profile é o "dicionário" de um tipo de equipamento. Os programas de comunicação são genéricos: o mesmo programa conversa com qualquer CLP ou qualquer instrumento de texto. Quem diz "este equipamento tem um valor chamado `Pressure1`, e é assim que se lê" é o profile.
+Cada entrada em `deviceResources` descreve uma medida ou um ajuste. Dê um nome ao recurso, declare seu tipo e indique se ele permite leitura (`R`), escrita (`W`) ou ambas (`RW`). Escolha o tipo de acordo com as respostas reais. O canal do MKS pode devolver tanto uma pressão quanto um estado como `HV_OFF!`. Descrevê-lo como texto permite receber os dois.
 
-```mermaid
-flowchart LR
-    P["Profile: os valores e onde cada um fica"] --> DS["Programa de comunicação genérico"]
-    D["Cadastro do equipamento: endereço e qual profile usa"] --> DS
-    DS --> EQ["Equipamento"]
-```
+Os atributos dependem de como o equipamento se comunica.
 
-Um profile tem duas partes:
-- **Valores** (`deviceResources`): cada um com nome, tipo (número, verdadeiro/falso, texto), se pode ser lido e/ou escrito, e os **atributos**, que dizem ao programa onde o valor fica.
-- **Comandos** (`deviceCommands`, opcionais): grupos de valores lidos juntos, numa única pergunta ao equipamento.
+| Se você precisa acessar… | O que o driver procura no perfil |
+|---|---|
+| Um registrador ou bit Modbus | `primaryTable` escolhe a tabela (entradas, holding registers, coils ou entradas discretas). `startingAddress` indica a posição a partir de zero. Veja o [medidor de energia](../dev/profiles/sample-power-meter.yaml). |
+| Uma variável de um CLP CompactLogix | `tagName` identifica a variável pelo nome usado no CLP. Declare o mesmo tipo que o programa do controlador usa. Veja o [CLP simulado](../dev/profiles/compactlogix-plc.yaml). |
+| Uma medida ou ajuste por texto | Para ler, indique `readCommand` e, se quiser recortar parte da resposta, `readRegex` (opcional). Para escrever, use `writeTemplate` com `{value}`, um template do Go (`{{...}}`) ou um comando fixo como `HWRESET`. Se o instrumento confirmar o ajuste, `writeAckRegex` permite conferir a resposta. Veja o [instrumento ASCII de teste](../dev/profiles/ascii-instrument.yaml). |
 
-## O que cada programa espera nos atributos
+Quando vários recursos fazem sentido juntos, você pode reuni-los em um comando em `deviceCommands`. A aplicação faz um único pedido ao EdgeX. O driver ainda pode precisar de várias trocas com o instrumento. Para agendar esse pedido, use um comando de leitura. Ao definir limites ou conversões numéricas, escreva números YAML, como `30` em `maximum`. Com aspas, o campo passa a ser texto e o EdgeX pode recusar o perfil.
 
-Os atributos são a parte que muda de um tipo de comunicação para outro:
+### Formatos aceitos em `writeTemplate`
 
-| Programa | Atributos de cada valor | Exemplo |
-|---|---|---|
-| `device-modbus` | Tabela (`primaryTable`: registradores de entrada, holding, coils ou entradas discretas) e número do registrador (`startingAddress`, contado a partir de 0) | Registrador de entrada 0 |
-| `device-ethernetip` | Nome da tag no CLP (`tagName`) | `LEBT_FC_CLOSED` |
-| `device-ascii-stream` | Texto enviado para ler (`readCommand`) e como recortar a resposta (`readRegex`); para escrever, o modelo do comando (`writeTemplate`) e, opcionalmente, como reconhecer a confirmação (`writeAckRegex`) | Envia `P1`, recorta o número da resposta |
+O simulador ASCII usa um modelo simples, como `SET:SP {value}`. Já os perfis do MKS 937A, SML01 e 33521A também usam expressões de template do Go (`{{...}}`) para formatar ajustes ou comandos fixos sem valor (como `HWRESET`). Tanto o [driver](../device-services/device-ascii-stream/internal/driver/driver.go) quanto o [validador](../config-sync/validate.go) aceitam esses três formatos e conferem a sintaxe dos templates do Go durante a validação.
 
-Alguns cuidados que valem para todos:
-- **Números sem aspas.** Campos como `minimum`, `maximum` e `scale` têm que ser números (`30`), não texto (`"30"`). Com aspas, o EdgeX recusa o profile inteiro.
-- **Leitura ou escrita.** Cada valor diz se pode ser lido (`R`), escrito (`W`) ou os dois (`RW`). Na frota, um valor que escreve nunca pode ser lido automaticamente; essa regra é conferida no `edgex-fleet-config`.
-- **Tipo certo.** O tipo do valor no profile tem que ser o mesmo do equipamento. Um número inteiro descrito como número com vírgula, por exemplo, não é lido.
+## Como preparar um perfil novo?
 
-## O catálogo deste repositório
+1. Escolha uma operação que você conhece no equipamento. Confira no manual o pedido, o fim de linha e as respostas possíveis. Se já existir um IOC, o programa que comandava o instrumento pelo EPICS, compare os comandos que ele realmente usava. Veja as referências do [MKS 937A](instruments/mks-937a/README.md), do [MKS 937B](instruments/mks-937b/README.md), do [SML01](instruments/rs-sml01/README.md) e do [33521A](instruments/agilent-33521a/README.md).
+2. Descreva o recurso no perfil e associe um equipamento de teste a ele no [cadastro](CONFIGURACAO.md). Rode a validação para encontrar referências ou atributos incorretos. Depois confira a comunicação com o instrumento ou com um simulador que implemente aquele protocolo.
+3. Guarde exemplos reutilizáveis em [dev/profiles](../dev/profiles/). Lá também ficam os perfis que o [ambiente local](AMBIENTE-DEV.md) usa nos testes. Para produção, adapte o perfil no repositório da frota. As tags de um CLP real, por exemplo, dependem do programa instalado naquele controlador.
 
-A pasta `dev/profiles/` guarda dois tipos de profile:
-
-```mermaid
-flowchart TD
-    C["dev/profiles/"] --> OEM["Catálogo de instrumentos (OEM): MKS 937A, R&S SML01, Keysight 33521A, instrumento ASCII genérico, medidor de energia Modbus"]
-    C --> SIMP["Profiles dos simuladores: CLP de teste, tag única de teste"]
-    OEM -. "ponto de partida" .-> FL["edgex-fleet-config: profiles de produção"]
-    SIMP --> DEV["Ambiente de desenvolvimento e teste de ponta a ponta"]
-```
-
-- O **catálogo de instrumentos** é um modelo para quem for usar os nossos programas com aquele instrumento. Ninguém é obrigado a usá-lo como está.
-- Os **profiles dos simuladores** combinam com os simuladores deste repositório e servem ao ambiente de desenvolvimento.
-- **Nenhum deles vai para produção diretamente.** Os profiles de produção vivem no `edgex-fleet-config`, copiados daqui quando útil e livres para mudar. Profiles de CLP, que descrevem o programa de um CLP específico, existem só lá.
-
-## Escrevendo um profile para um instrumento novo
-
-1. Junte o material de referência: manual de comunicação do fabricante e, se existir, o IOC EPICS que já conversava com o instrumento. Ele mostra quais comandos eram usados e como as respostas eram lidas. Guarde em `docs/instruments/<instrumento>/` (manuais em PDF ficam só na sua máquina, fora do git).
-2. Escreva um valor para cada medida ou ajuste que interessa, com os atributos do programa certo.
-3. Teste contra o instrumento real, ou contra um simulador, no ambiente de desenvolvimento.
-4. Coloque no catálogo (`dev/profiles/`) se servir para outras pessoas, e no `edgex-fleet-config` para produção.
-
-O exemplo completo de como isso foi feito para o MKS 937A está em [instruments/mks-937a](instruments/mks-937a/README.md).
+[Início da wiki](README.md)

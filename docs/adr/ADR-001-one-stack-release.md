@@ -1,31 +1,23 @@
-# ADR-001: One stack release: single production topology, one version
+# ADR-001 — Release the gateway software and its configuration together
 
-- **Status:** Accepted
-- **Date:** 2026-12-05
+Accepted on 5 December 2026.
 
-## Context
+## Why change the release?
 
-The production compose lived in the fleet repository and a hand-maintained `compose.dev.yaml`
-lived here, so the smoke test exercised a topology that was not production's. Image versions were
-pinned apart from the compose file that runs them (see fleet ADR-003).
+The fleet repository used to maintain its own production Compose file separately from the local development file here. A passing smoke test could therefore tell us that the drivers worked together locally while a gateway still started a different combination of services. Tracking image versions separately from the Compose file also made it harder to keep both repositories compatible.
 
-## Decision
+## What a release contains
 
-- `stack/compose.yaml` is the **only** production topology. Per-gateway values enter through
-  `.env` only (interface: `stack/gateway.env.example`); required variables use `${VAR:?}` so a
-  missing value fails fast. Service config files are static (`stack/config/`); per-gateway values
-  are EdgeX environment overrides.
-- Each driver is a compose profile named after its EdgeX `serviceName`, with
-  `container_name: edgex-<name>`, listed in `stack/manifest.yaml`.
-- Development = production + a layer: `docker compose -f stack/compose.yaml -f dev/compose.override.yaml`
-  adds `build:`, simulators and a fake plant broker. `make smoke` therefore tests the production topology.
-- **One version for everything** in `stack/manifest.yaml`: tag `vX.Y.Z` builds every custom image
-  as `X.Y.Z` (`make push`) and the bundle (`make bundle`), which the fleet imports into `stacks/X.Y.Z/`.
+The [production Compose file](../../stack/compose.yaml) defines the services available to every gateway: the EdgeX core services, the three drivers (`device-modbus`, `device-ethernetip`, `device-ascii-stream`), the one-shot `edgex-config-sync` job (`profiles: ["sync"]`), the MQTT exporter, and the optional TimescaleDB exporter (`profiles: ["timescale"]`) and eKuiper rules engine (`profiles: ["rules"]`). The [release manifest](../../stack/manifest.yaml) records the shared version, shipped drivers, and optional profiles.
 
-## Consequences
+Each gateway supplies values through `.env` (formed in `edgex-fleet-config` from `fleet.env` + `sites/<plant>/<area>/<ipc>/site.env`), as shown in the [example environment file](../../stack/gateway.env.example). Required variables (`REGISTRY`, `STACK_VERSION`, `SITE_PLANT`, `SITE_AREA`, `SITE_IPC`) use Compose `${VAR:?}` syntax so a missing value stops startup with an error. Default exporter and rules files travel alongside `compose.yaml` in [stack/](../../stack/).
 
-- "Lab X runs 2.0.0" fully describes what runs there.
-- Upgrading recreates custom containers even if their code did not change (seconds of acquisition
-  gap). If that matters, move to per-image tags; the manifest would then list them.
-- 2.0.0 is the first release in this layout. It is not compatible with the 1.0.0 deployment layout
-  (profiles out of the image, new `.env` interface), hence the major bump.
+For development, a [Compose override](../../dev/compose.override.yaml) adds local builds, simulated instruments and a broker that stands in for the plant. This lets the smoke test exercise the same production Compose topology.
+
+The version in the manifest identifies both the custom images published by `make push` and the archive produced by `make bundle`. Running `make release` builds and publishes all custom images, creates `dist/edge-stack-X.Y.Z.tar.gz`, and tags `vX.Y.Z`. In `edgex-fleet-config`, operators update `STACK_VERSION` in `fleet.env` (and sync `compose.yaml` from `stack/` when topology changes). See the [publication guide](../VERSOES.md) for the procedure.
+
+## What this means for operators
+
+Given a gateway's `STACK_VERSION`, an operator can recover the matching Compose file, settings and software versions. Upgrading can recreate custom containers whose code stayed the same, briefly interrupting acquisition. If that interruption becomes significant, recording individual image tags in the manifest is an option to revisit.
+
+[Architecture decisions](README.md)

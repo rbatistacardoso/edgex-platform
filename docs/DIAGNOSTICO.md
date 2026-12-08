@@ -1,190 +1,85 @@
-# Diagnóstico rápido: "os dados não estão chegando"
+# A leitura parou de chegar. Onde procurar?
 
-Roteiro para quem opera a plataforma, não para quem desenvolve os drivers. A primeira parte vale para qualquer device service. A segunda traz o que muda em cada um.
+Imagine que o painel deixou de mostrar a temperatura do equipamento `ASCII-Instrument-01`. O painel sozinho não diz se o instrumento parou de responder ou se uma leitura válida ficou pelo caminho. Os testes abaixo permitem observar três pontos distintos: o cadastro, uma leitura feita na hora e a entrega de um evento ao broker.
 
-Os nomes de containers, portas e equipamentos são os do ambiente de desenvolvimento (`make up`). Em outro ambiente, troque pelos equivalentes.
+Os nomes, portas e tópicos dos exemplos vêm do [ambiente de desenvolvimento](AMBIENTE-DEV.md). Execute os comandos na raiz do repositório e substitua esses valores pelos do seu gateway ao investigar outro ambiente.
 
-## Por onde o dado passa
+## O gateway conhece o equipamento?
 
-Quando um dado some, ele parou em algum ponto deste caminho. Diagnosticar é descobrir qual.
-
-```mermaid
-flowchart LR
-    I[Instrumento ou CLP] -->|rede| DS[Device service<br/>ascii, ethernetip, modbus]
-    DS -->|barramento interno<br/>edgex-mqtt-broker| CD[core-data]
-    DS -->|barramento interno| EX[app-mqtt-export]
-    EX -->|MQTT| BR[Broker externo]
-```
-
-Os passos abaixo seguem esse caminho, do instrumento para fora. Se um passo funciona, o problema está mais adiante.
-
-## Parte 1: vale para todos os device services
-
-### 1. Os containers estão de pé?
+Confira primeiro se os serviços subiram, incluindo os que já terminaram.
 
 ```bash
-docker compose -f compose.dev.yaml ps
-```
-
-Todos devem estar `running`, menos o `edgex-config-sync`: ele roda uma vez, cadastra perfis e equipamentos, e termina. Precisa ter terminado com código 0. Se não, o log dele diz o motivo:
-
-```bash
+docker compose -f stack/compose.yaml -f dev/compose.override.yaml --env-file dev/dev.env --profile local-broker ps -a
 docker logs edgex-config-sync
 ```
 
-### 2. O equipamento está cadastrado e liberado?
+O resultado esperado para o `edgex-config-sync` é `Exited (0)`. Ele termina assim que conclui o [cadastro](CONFIGURACAO.md). Se o código for diferente de zero, procure no log o perfil recusado ou o serviço que ele estava esperando. Em seguida, consulte o nome exato do equipamento no cadastro.
 
 ```bash
 curl -s http://127.0.0.1:59881/api/v3/device/name/ASCII-Instrument-01
 ```
 
-Se vier "not found", o equipamento não foi cadastrado (volte ao passo 1). Se existir, olhe dois campos:
+Se o equipamento não aparecer, confira o nome no [arquivo de dispositivos](../dev/devices.yaml) e o resultado do sync. Se aparecer, veja `adminState` e `operatingState`. O estado administrativo `LOCKED` bloqueia o acesso. O esperado para operar é `UNLOCKED`. O estado operacional `DOWN` indica que o EdgeX considera o equipamento indisponível. Mesmo com `UP`, vale testar a comunicação.
 
-| Campo | Valor esperado | Se estiver diferente |
-|---|---|---|
-| `adminState` | `UNLOCKED` | `LOCKED` foi bloqueado de propósito por alguém. O EdgeX recusa qualquer leitura |
-| `operatingState` | `UP` | `DOWN` quer dizer que o EdgeX desistiu temporariamente do equipamento (veja o passo 7) |
+## O instrumento responde a um pedido feito agora?
 
-### 3. Perguntar direto ao equipamento
-
-Este é o teste mais útil, porque passa pelo caminho inteiro até o instrumento e devolve o erro na hora:
+Peça a leitura ao serviço de comandos do EdgeX. Ele vai encaminhá-la ao driver, que tentará conversar com o instrumento.
 
 ```bash
 curl -s http://127.0.0.1:59882/api/v3/device/name/ASCII-Instrument-01/InstrumentTelemetry
 ```
 
-- **Veio o valor:** o equipamento e o device service estão bem. O problema está depois, na exportação (passo 5).
-- **Veio erro:** a mensagem diz o motivo. A Parte 2 explica as mensagens de cada device service.
-- **Veio só `Request timeout`, depois de uns 5 segundos:** o EdgeX desistiu de esperar o device service, e o motivo real não aparece aqui. Ele está no log do serviço (passo 4). Acontece, por exemplo, quando o nome do instrumento demora a ser resolvido na rede.
-
-### 4. Ler o log do device service
-
-As leituras agendadas (AutoEvents) que falham aparecem no log do serviço, sempre com o mesmo começo:
+Se vier um valor, você confirmou a comunicação naquele momento. Passe à entrega das leituras agendadas abaixo. Se vier um erro ou apenas `Request timeout`, leia o log do driver. O serviço de comandos pode esgotar seu próprio prazo antes que o erro detalhado chegue à aplicação.
 
 ```bash
-docker logs --since 5m edgex-device-ascii-stream 2>&1 | grep -i "error\|warn"
+docker logs --since 5m edgex-device-ascii-stream 2>&1 | grep -Ei 'error|warn'
 ```
 
-```
-AutoEvent - error occurs when reading resource InstrumentTelemetry: <motivo>
-```
+Para os outros drivers, use `edgex-device-ethernetip` ou `edgex-device-modbus`. A mensagem `AutoEvent - error occurs when reading resource` identifica uma falha na coleta agendada. O trecho seguinte ajuda a escolher o teste de rede.
 
-O `<motivo>` é o mesmo erro do passo 3. Os containers são `edgex-device-ascii-stream`, `edgex-device-ethernetip` e `edgex-device-modbus`. Para acompanhar todos ao vivo: `make logs`.
+| Trecho do erro | O que verificar |
+|---|---|
+| `lookup` seguido de `no such host` ou `i/o timeout` | A falha ocorreu ao resolver o nome. Confira o host no cadastro e se o simulador está na rede do serviço. |
+| `connection refused` | A conexão foi recusada. Confira a porta e se o instrumento ou conversor aceita conexões nela. |
+| `i/o timeout` | O prazo terminou. Veja no restante da mensagem se o driver ainda tentava conectar ou se já aguardava a resposta ao comando. |
+| `no route to host` | Confira se a rede do container tem rota até o endereço do instrumento e se a VLAN é a esperada. |
 
-Quando o motivo é de rede, o final da mensagem já indica onde procurar:
-
-| Mensagem | O que significa | Onde procurar |
-|---|---|---|
-| `connection refused` | A máquina responde, mas nada escuta naquela porta | Instrumento ou conversor serial-TCP desligado, porta errada |
-| `lookup <nome>: ...` (seguido de `no such host` ou `i/o timeout`) | O nome do instrumento não foi encontrado na rede. O endereço nem chegou a ser tentado | Nome do host errado no cadastro, ou o container do instrumento/simulador não está rodando |
-| `i/o timeout` (sem `lookup` antes) | Ninguém respondeu | Máquina desligada, cabo, firewall, IP errado |
-| `no route to host` | A rede não sabe chegar lá | Rede, VLAN, rota |
-
-### 5. Os dados estão saindo?
-
-Se o passo 3 funciona mas o dado não chega ao destino, confira cada trecho.
-
-Barramento interno (o que os device services publicam):
-
-```bash
-docker exec edgex-mqtt-broker mosquitto_sub -t 'edgex/events/#' -v -C 1 -W 15
-```
-
-Broker externo (o que o `app-mqtt-export` publica), quando o ambiente foi iniciado com `make up`:
-
-```bash
-docker exec external-mqtt-broker mosquitto_sub -t 'lab-dev/#' -v -C 1 -W 15
-```
-
-Se o barramento interno tem dados e o externo não, o problema está no `app-mqtt-export` ou no endereço do broker:
-
-```bash
-docker logs --since 5m edgex-app-mqtt-export
-```
-
-Com `make up-remote`, o endereço do broker é resolvido de dentro do container, então `localhost` não aponta para a sua máquina.
-
-### 6. Separar "o instrumento caiu" de "o EdgeX não alcança o instrumento"
-
-O teste mais confiável é sair da mesma posição de rede do device service. O comando abaixo abre um container temporário que enxerga a rede exatamente como o serviço enxerga:
+Para testar a partir da rede do driver, abra uma conexão TCP com o simulador usando um container temporário.
 
 ```bash
 docker run --rm --network container:edgex-device-ascii-stream busybox nc -zv -w 3 ascii-sim 9001
 ```
 
-- **`bad address 'ascii-sim'`:** o nome não existe na rede do serviço. Confira o nome no cadastro e se o container do instrumento ou simulador está rodando.
-- **Conectou:** a rede está bem. O problema está no instrumento (responde, mas não entende o comando) ou no cadastro (porta, protocolo, perfil).
-- **Não conectou:** teste também da sua máquina (`nc -zv <ip> <porta>`). Se da sua máquina funciona e do container não, o problema está entre o Docker e a rede do instrumento, não no instrumento.
+Uma conexão bem-sucedida confirma que a porta aceita conexões. A leitura pelo EdgeX verifica também o protocolo e a resposta. Se a conexão falhar, compare com um teste na máquina hospedeira (`nc -zv <ip> <porta>`, usando um endereço acessível dali). Uma diferença entre os resultados ajuda a localizar o problema no caminho de rede do Docker.
 
-### 7. Ser avisado em vez de ir procurar
+## A leitura agendada chega ao destino?
 
-Os passos acima servem quando alguém já desconfia de algo. Sem configuração extra, um instrumento fora do ar continua aparecendo como `UP` para sempre, e os dados simplesmente param de chegar, em silêncio.
+Confira no cadastro se há um `autoEvents` para a medida e qual é o intervalo. No ambiente local, os comandos abaixo aguardam uma mensagem, primeiro no barramento interno e depois no broker que representa a planta. Procure pelo equipamento em questão no tópico. Se houver vários publicando, restrinja a assinatura ao tópico desejado. Ajuste o prazo de 15 segundos ao intervalo da coleta.
 
-Todos os device services deste repositório usam o SDK do EdgeX, que pode marcar o equipamento como `DOWN` sozinho:
-
-```yaml
-Device:
-  AllowedFails: 3          # após 3 leituras seguidas com falha, marca DOWN
-  DeviceDownTimeout: 30    # enquanto DOWN, testa de novo a cada 30 s e volta para UP sozinho
+```bash
+docker exec edgex-mqtt-broker mosquitto_sub -t 'edgex/events/#' -v -C 1 -W 15
+docker exec external-mqtt-broker mosquitto_sub -t 'lab-dev/#' -v -C 1 -W 15
 ```
 
-Com isso, o estado aparece no passo 2, dá para montar um alerta simples ("algum equipamento está DOWN?") e o EdgeX para de insistir no equipamento caído, o que reduz o barulho no log.
+Se o evento aparece internamente e falta no destino, confira o endereço configurado para o broker e os registros do exportador com `docker logs --since 5m edgex-app-mqtt-export`. Com `make up-remote`, faça a segunda assinatura no broker remoto. O endereço usado pelo exportador precisa funcionar de dentro do container.
 
-**Situação atual:** nenhum device service deste repositório define esses campos, e o padrão do EdgeX é 0 (desligado). Para conferir num serviço rodando (troque o container e a porta):
+## O que muda conforme o driver?
+
+**Instrumentos ASCII.** Procure por `connect failed` ou `not connected (reconnecting every 5s)`. O driver tenta restabelecer a conexão em segundo plano. Se o instrumento demorar além do prazo para responder, o driver fecha a conexão para evitar entregar a resposta atrasada ao pedido seguinte. Se aparecer `regex ... no match`, a resposta chegou: compare o texto recebido com o formato do perfil. Um erro como `parse ... as Float32` pode indicar que o instrumento devolveu um estado, como `LO`, onde o perfil exigia um número. Numa escrita, `write ack mismatch` indica uma confirmação diferente da esperada. Veja [como o driver trata as respostas](../device-services/device-ascii-stream/COMO-FUNCIONA.md).
+
+**CLPs CompactLogix.** O driver tenta conectar quando recebe um pedido. Com o CLP fora da rede, veja o erro da leitura agendada e o prazo `TimeoutMs` do cadastro. Depois de um erro de comunicação, o próximo pedido tenta abrir outra conexão. Em `read tag`, confira a existência, o nome e o tipo da variável no programa do CLP. Em `invalid CIP slot`, confira o slot da CPU (normalmente 0 no CompactLogix). Em `unsupported EtherNet/IP valueType`, compare o perfil com os [tipos aceitos](PROGRAMAS.md).
+
+**Equipamentos Modbus.** Se a porta responder mas a leitura falhar, confira no cadastro o `UnitID`, que identifica a unidade à qual o pedido se destina. Confira também a unidade de tempo: o campo `Timeout` do Modbus está em segundos. Os outros dois drivers usam `TimeoutMs`, em milissegundos.
+
+## Como perceber quando um equipamento fica indisponível?
+
+O SDK dos drivers pode marcar um equipamento como `DOWN` depois de falhas consecutivas e voltar a testá-lo após um intervalo. Isso permite alertar pelo estado do cadastro. Confira a configuração efetiva antes de usar `UP` como sinal de comunicação. Com o acompanhamento desativado, um instrumento desconectado pode continuar aparecendo como disponível.
 
 ```bash
 docker run --rm --network container:edgex-device-ethernetip busybox \
   wget -qO- http://edgex-device-ethernetip:59902/api/v3/config | grep -oE '"(AllowedFails|DeviceDownTimeout)":[0-9]+'
 ```
 
-## Parte 2: o que muda em cada device service
+Por exemplo, na seção `Device`, `AllowedFails: 3` estabelece três falhas consecutivas antes de marcar o equipamento como indisponível e `DeviceDownTimeout: 30` dá um intervalo de 30 segundos para a nova tentativa. A configuração do projeto deixa esses campos no padrão do SDK. Com `AllowedFails` igual a zero, esse acompanhamento está desligado.
 
-### device-ascii-stream (instrumentos de texto via TCP)
-
-- **Tenta reconectar sozinho.** Uma tarefa em segundo plano tenta reconectar a cada 5 segundos e escreve um aviso a cada tentativa, mesmo sem nenhuma leitura agendada. É o sinal mais direto de instrumento fora:
-
-  ```bash
-  docker logs --since 5m edgex-device-ascii-stream 2>&1 | grep "connect failed"
-  ```
-  ```
-  ascii-tcp "ASCII-Instrument-01" (ascii-sim:9001) connect failed: dial ascii-tcp ascii-sim:9001: connect: connection refused; retrying in 5s
-  ```
-
-  Quando volta: `ascii-tcp "ASCII-Instrument-01" connected to ascii-sim:9001`.
-- **Erro rápido quando desconectado.** Se a última tentativa falhou há menos de 5 segundos, a leitura falha na hora com `not connected (reconnecting every 5s)`, sem esperar o tempo limite.
-- **Resposta que não chega a tempo não derruba a conexão.** O erro é `i/o timeout`, mas a conexão continua aberta. Se só aparece timeout, sem `connect failed`, a rede está bem e o instrumento está lento ou não entende o comando.
-- **Outros erros comuns.** Quando a conversa acontece, mas a resposta não serve:
-
-  | Mensagem | Significado |
-  |---|---|
-  | `regex ... no match` | O instrumento respondeu algo fora do formato que o perfil espera. A resposta recebida aparece na mensagem |
-  | `parse ... as Float32` (ou outro tipo) | O valor recortado não é um número. Comum em instrumento que devolve um texto de estado (`LO`, `OFF`) no lugar do valor |
-  | `write ack mismatch` | Numa escrita, o instrumento respondeu algo diferente da confirmação esperada |
-
-Mais detalhes em [COMO-FUNCIONA.md](../device-services/device-ascii-stream/COMO-FUNCIONA.md).
-
-### device-ethernetip (CLPs CompactLogix)
-
-- **Não tem reconexão em segundo plano.** A conexão só é tentada quando há uma leitura ou escrita. Com o CLP fora, não aparece aviso periódico próprio, só o erro de cada leitura agendada (passo 4):
-
-  ```
-  connect EtherNet/IP ethernetip-sim:44818 (slot 0): <motivo>
-  ```
-- **Cada leitura com o CLP fora espera o tempo limite inteiro** (`TimeoutMs`, 3 s no ambiente de desenvolvimento) antes de falhar. Com leituras a cada 3 s, o serviço passa quase o tempo todo esperando.
-- **Qualquer erro de comunicação fecha a conexão**, e a próxima leitura abre uma nova.
-- **Erros que não são de rede:**
-
-  | Mensagem | Significado |
-  |---|---|
-  | `read tag "X" ...` | A conexão abriu, mas a tag não foi lida: nome errado, tag inexistente no programa do CLP, ou tipo diferente do perfil |
-  | `invalid CIP slot` | O `Slot` do cadastro é inválido. Em CompactLogix costuma ser 0 |
-  | `unsupported EtherNet/IP valueType` | O perfil usa um tipo que o driver não aceita. Hoje são aceitos Bool, Int16, Int32 e Float32 |
-
-### device-modbus (medidores e equipamentos Modbus TCP)
-
-Usa a imagem oficial do EdgeX (`edgexfoundry/device-modbus`), não código deste repositório. Os passos 1 a 7 valem normalmente, e as falhas aparecem no log como `AutoEvent - error occurs when reading resource ...`.
-
-Dois pontos do cadastro (`dev-config/devices.yaml`) costumam causar erro:
-
-- **`UnitID`:** o endereço do escravo Modbus. Se estiver errado, a rede funciona, mas o equipamento não responde ou responde com exceção.
-- **`Timeout`:** em segundos, não em milissegundos como nos outros dois serviços.
+[Início da wiki](README.md)

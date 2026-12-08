@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -18,8 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 const managedLabel = "fleet-managed"
@@ -36,9 +33,10 @@ type DevicesFile struct {
 }
 
 type AutoEventSpec struct {
-	Interval   string `yaml:"interval" json:"interval"`
-	OnChange   bool   `yaml:"onChange" json:"onChange"`
-	SourceName string `yaml:"sourceName" json:"sourceName"`
+	Interval          string  `yaml:"interval" json:"interval"`
+	OnChange          bool    `yaml:"onChange" json:"onChange"`
+	OnChangeThreshold float64 `yaml:"onChangeThreshold" json:"onChangeThreshold"`
+	SourceName        string  `yaml:"sourceName" json:"sourceName"`
 }
 
 type DeviceSpec struct {
@@ -270,12 +268,11 @@ func uploadProfileMultipart(ctx context.Context, client *http.Client, method, en
 }
 
 func reconcileDevices(ctx context.Context, client *http.Client, baseURL string, desired []DeviceSpec) error {
-	existingManaged, err := listManagedDevices(ctx, client, baseURL)
+	remainingManaged, err := listManagedDevices(ctx, client, baseURL)
 	if err != nil {
 		return err
 	}
 
-	desiredMap := make(map[string]bool, len(desired))
 	var toCreate []apiDeviceRequest
 	var toUpdate []apiDeviceRequest
 
@@ -283,7 +280,6 @@ func reconcileDevices(ctx context.Context, client *http.Client, baseURL string, 
 		if d.Name == "" || d.ServiceName == "" || d.ProfileName == "" {
 			return fmt.Errorf("device entry missing required field (name=%q serviceName=%q profileName=%q)", d.Name, d.ServiceName, d.ProfileName)
 		}
-		desiredMap[d.Name] = true
 		autoEvents := d.AutoEvents
 		if autoEvents == nil {
 			autoEvents = []AutoEventSpec{}
@@ -298,13 +294,14 @@ func reconcileDevices(ctx context.Context, client *http.Client, baseURL string, 
 			AutoEvents:  autoEvents,
 		}
 
-		if existingManaged[d.Name] {
-			toUpdate = append(toUpdate, apiDeviceRequest{APIVersion: "v3", Device: baseDev})
-			continue
-		}
-		exists, err := deviceExists(ctx, client, baseURL, d.Name)
-		if err != nil {
-			return err
+		exists := remainingManaged[d.Name]
+		if exists {
+			delete(remainingManaged, d.Name)
+		} else {
+			exists, err = deviceExists(ctx, client, baseURL, d.Name)
+			if err != nil {
+				return err
+			}
 		}
 		if exists {
 			toUpdate = append(toUpdate, apiDeviceRequest{APIVersion: "v3", Device: baseDev})
@@ -330,10 +327,7 @@ func reconcileDevices(ctx context.Context, client *http.Client, baseURL string, 
 		log.Printf("Updated %d device(s)", len(toUpdate))
 	}
 
-	for name := range existingManaged {
-		if desiredMap[name] {
-			continue
-		}
+	for name := range remainingManaged {
 		if err := deleteDevice(ctx, client, baseURL, name); err != nil {
 			return fmt.Errorf("delete stale fleet device %q: %w", name, err)
 		}
@@ -485,9 +479,7 @@ func loadDevicesFile(path string) (DevicesFile, error) {
 	defer f.Close()
 
 	var df DevicesFile
-	dec := yaml.NewDecoder(f)
-	dec.KnownFields(true)
-	if err := dec.Decode(&df); err != nil && !errors.Is(err, io.EOF) {
+	if err := decodeYAMLFile(f, &df, true); err != nil {
 		return DevicesFile{}, err
 	}
 	if len(df.DeviceList) == 0 && strings.ToLower(os.Getenv("ALLOW_EMPTY_DEVICE_LIST")) != "true" {

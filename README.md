@@ -69,9 +69,8 @@ includes.
 2. Run `make release`. It builds and pushes the custom images (`device-ethernetip`,
    `device-ascii-stream`, `edgex-config-sync`, and `app-timescale-export`) under that tag, packages
    `stack/` into `dist/edge-stack-X.Y.Z.tar.gz`, and creates the local Git tag `vX.Y.Z`.
-3. Push the tag (`git push origin vX.Y.Z`). In `edgex-fleet-config`, set `STACK_VERSION` in
-   `fleet.env` to the released version (and copy updated files from `stack/` if `compose.yaml`
-   changed). Deploy to one gateway first before rolling out to the rest.
+3. Push the tag (`git push origin vX.Y.Z`). In `edgex-fleet-config`, run `make import-stack VERSION=X.Y.Z` to import the released Compose file and image tag.
+   Review and commit the imported files together. Deploy to one gateway first before rolling out to the rest.
 
 ## Add a driver
 

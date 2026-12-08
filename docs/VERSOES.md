@@ -10,7 +10,7 @@ Use o formato `maior.menor.correção`. Aumente a correção para um conserto qu
 
 1. Atualize `version` no manifesto e confira o registry de destino. Execute os [testes locais](AMBIENTE-DEV.md) e faça commit da mudança. No commit que será publicado, `make version` deve mostrar o número escolhido.
 2. Rode `make release`. O [Makefile](../Makefile) exige uma árvore de trabalho limpa e uma tag local ainda livre. Ele constrói e publica as imagens de `device-ethernetip`, `device-ascii-stream`, `edgex-config-sync` e `app-timescale-export`. Depois empacota o conteúdo de `stack/` em `dist/edge-stack-X.Y.Z.tar.gz` e cria a tag local `vX.Y.Z`.
-3. Envie a tag ao GitLab com `git push origin vX.Y.Z`, substituindo o exemplo pela versão publicada. No repositório `edgex-fleet-config`, atualize `STACK_VERSION` em `fleet.env` (e copie o `compose.yaml` do bundle se a topologia mudou). Teste o deploy em um gateway antes de ampliar a atualização.
+3. Envie a tag ao GitLab com `git push origin vX.Y.Z`, substituindo o exemplo pela versão publicada. No repositório `edgex-fleet-config`, rode `make import-stack VERSION=X.Y.Z` para importar o Compose e a versão das imagens do mesmo pacote. Revise e registre os arquivos importados no mesmo commit. Teste o deploy em um gateway antes de ampliar a atualização.
 
 ## Por que o exportador também registra a versão do SDK?
 

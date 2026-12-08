@@ -34,6 +34,8 @@ deviceList:
       modbus-tcp:
         Address: "sim"
         Port: "5020"
+    autoEvents:
+      - { interval: "1s", onChange: true, onChangeThreshold: 1.5, sourceName: "Voltage" }
   - name: "New-Dev"
     serviceName: "device-ethernetip"
     profileName: "Profile2"
@@ -41,6 +43,8 @@ deviceList:
     protocols:
       ethernetip:
         Host: "plc"
+    autoEvents:
+      - { interval: "2s", onChange: true, onChangeThreshold: 0.25, sourceName: "Speed" }
 `
 	devicesFile := filepath.Join(tmp, "devices.yaml")
 	if err := os.WriteFile(devicesFile, []byte(devicesYAML), 0o644); err != nil {
@@ -51,6 +55,23 @@ deviceList:
 	var force207Error bool
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/device" {
+			var batch []struct {
+				Device struct {
+					AutoEvents []struct {
+						Threshold float64 `json:"onChangeThreshold"`
+					} `json:"autoEvents"`
+				} `json:"device"`
+			}
+			want := 0.25 // POST for New-Dev
+			if r.Method == http.MethodPatch {
+				want = 1.5 // PATCH for Existing-Dev
+			}
+			if err := json.NewDecoder(r.Body).Decode(&batch); err != nil || len(batch) != 1 ||
+				len(batch[0].Device.AutoEvents) != 1 || batch[0].Device.AutoEvents[0].Threshold != want {
+				t.Errorf("%s expected autoEvent threshold %v, got %+v (decode error %v)", r.Method, want, batch, err)
+			}
+		}
 		switch {
 		case r.URL.Path == "/api/v3/ping":
 			w.WriteHeader(http.StatusOK)
@@ -199,6 +220,30 @@ deviceList:
 	}
 	if err := mustValidate(t, map[string]string{"modbus/pm.yaml": modbusProfileYAML("PM")}, devices, opts); err != nil {
 		t.Fatalf("expected valid config, got: %v", err)
+	}
+}
+
+func TestAutoEventThresholdValidation(t *testing.T) {
+	devices := `deviceList:
+  - name: Meter
+    serviceName: device-modbus
+    profileName: PM
+    protocols: {modbus-tcp: {Address: sim}}
+    autoEvents:
+      - {interval: 1s, onChange: true, sourceName: Voltage, onChangeThreshold: LIMIT}
+`
+	for _, limit := range []string{"0", "-0.5", ".nan", ".inf", "-.inf"} {
+		t.Run(limit, func(t *testing.T) {
+			err := mustValidate(t, map[string]string{"pm.yaml": modbusProfileYAML("PM")},
+				strings.Replace(devices, "LIMIT", limit, 1), ValidateOptions{})
+			if limit == "0" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "onChangeThreshold") {
+				t.Fatalf("expected invalid threshold error for %s, got %v", limit, err)
+			}
+		})
 	}
 }
 
@@ -467,5 +512,21 @@ deviceList:
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing expected error %q in:\n%v", want, err)
 		}
+	}
+}
+
+func TestRejectTrailingEquipmentDocuments(t *testing.T) {
+	profile := modbusProfileYAML("PM")
+	devices := "deviceList: [{name: Meter, profileName: PM, serviceName: device-modbus, protocols: {modbus-tcp: {Address: sim}}}]\n"
+	for _, tc := range []struct{ name, profile, devices string }{
+		{"profile", profile + "\n---\nname: Extra\n", devices},
+		{"devices", profile, devices + "---\ndeviceList: []\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := mustValidate(t, map[string]string{"pm.yaml": tc.profile}, tc.devices, ValidateOptions{})
+			if err == nil || !strings.Contains(err.Error(), "one YAML document") {
+				t.Fatalf("expected trailing document error, got %v", err)
+			}
+		})
 	}
 }

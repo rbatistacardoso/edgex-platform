@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"net/netip"
@@ -58,6 +60,25 @@ type Profile struct {
 // Catalog maps profile name to its parsed profile and source file.
 type Catalog map[string]Profile
 
+// Each file describes one profile or one device list. Reject trailing documents
+// so a second list cannot silently escape validation.
+func decodeYAMLFile(r io.Reader, out any, knownFields bool) error {
+	dec := yaml.NewDecoder(r)
+	dec.KnownFields(knownFields)
+	if err := dec.Decode(out); err != nil && err != io.EOF {
+		return err
+	}
+	var extra yaml.Node
+	switch err := dec.Decode(&extra); err {
+	case io.EOF:
+		return nil
+	case nil:
+		return fmt.Errorf("expected one YAML document per file")
+	default:
+		return err
+	}
+}
+
 // loadCatalog reads every *.yaml / *.yml file under dir (recursively).
 func loadCatalog(dir string) (Catalog, error) {
 	cat := Catalog{}
@@ -78,7 +99,7 @@ func loadCatalog(dir string) (Catalog, error) {
 			return err
 		}
 		var p Profile
-		if err := yaml.Unmarshal(raw, &p); err != nil {
+		if err := decodeYAMLFile(bytes.NewReader(raw), &p, false); err != nil {
 			problems = append(problems, fmt.Sprintf("%s: invalid YAML: %v", path, err))
 			return nil
 		}
@@ -202,6 +223,9 @@ func validate(cat Catalog, devices []DeviceSpec, opts ValidateOptions) error {
 		for _, ae := range d.AutoEvents {
 			if dur, err := time.ParseDuration(ae.Interval); err != nil || dur <= 0 {
 				add("device %q: autoEvent interval %q is not a positive duration", d.Name, ae.Interval)
+			}
+			if ae.OnChangeThreshold < 0 || math.IsNaN(ae.OnChangeThreshold) || math.IsInf(ae.OnChangeThreshold, 0) {
+				add("device %q autoEvent %q: onChangeThreshold must be finite and non-negative", d.Name, ae.SourceName)
 			}
 			if reason := checkAutoEventSource(prof, ae.SourceName); reason != "" {
 				add("device %q: %s", d.Name, reason)

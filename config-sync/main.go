@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -90,6 +91,7 @@ environment:
   WAIT_TIMEOUT_SECONDS  sync only (default 120)
   ALLOWED_SERVICES      optional comma list of serviceName values the stack ships
   OT_NETWORKS           optional comma list of CIDRs device IPs must fall inside
+  ALLOW_EMPTY_DEVICE_LIST  set "true" to allow an empty devices.yaml (deletes all managed devices)
 `
 
 func main() {
@@ -171,7 +173,10 @@ func loadAndValidate(cfg Config, opts ValidateOptions) (Catalog, DevicesFile, er
 
 func runSync(ctx context.Context, client *http.Client, cfg Config, opts ValidateOptions) error {
 	// Validate before touching core-metadata: a bad commit must change nothing on the gateway.
-	cat, spec, err := loadAndValidate(cfg, opts)
+	// Only referenced profiles are checked during sync so an unrelated catalog edit cannot block this gateway.
+	syncOpts := opts
+	syncOpts.OnlyReferencedProfiles = true
+	cat, spec, err := loadAndValidate(cfg, syncOpts)
 	if err != nil {
 		return fmt.Errorf("validation: %w", err)
 	}
@@ -257,7 +262,10 @@ func uploadProfileMultipart(ctx context.Context, client *http.Client, method, en
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := readLimitedBody(resp.Body)
+	if err != nil {
+		return 0, nil, fmt.Errorf("read %s %s response: %w", method, endpoint, err)
+	}
 	return resp.StatusCode, respBody, nil
 }
 
@@ -346,7 +354,10 @@ func listManagedDevices(ctx context.Context, client *http.Client, baseURL string
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readLimitedBody(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read %s response: %w", endpoint, err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GET %s returned HTTP %d: %s", endpoint, resp.StatusCode, string(body))
 	}
@@ -399,7 +410,10 @@ func sendDeviceBatch(ctx context.Context, client *http.Client, method, endpoint 
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readLimitedBody(resp.Body)
+	if err != nil {
+		return fmt.Errorf("read %s %s response: %w", method, endpoint, err)
+	}
 
 	if resp.StatusCode != http.StatusMultiStatus && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 		return fmt.Errorf("%s %s returned HTTP %d: %s", method, endpoint, resp.StatusCode, string(body))
@@ -408,6 +422,9 @@ func sendDeviceBatch(ctx context.Context, client *http.Client, method, endpoint 
 	var items []baseResponse
 	if err := json.Unmarshal(body, &items); err != nil {
 		return fmt.Errorf("decode %s %s response (%s): %w", method, endpoint, string(body), err)
+	}
+	if len(items) != len(batch) {
+		return fmt.Errorf("%s %s returned %d item(s) for batch of %d", method, endpoint, len(items), len(batch))
 	}
 	for i, item := range items {
 		if item.StatusCode < 200 || item.StatusCode >= 300 {
@@ -428,7 +445,10 @@ func deleteDevice(ctx context.Context, client *http.Client, baseURL, name string
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readLimitedBody(resp.Body)
+	if err != nil {
+		return fmt.Errorf("read DELETE %s response: %w", endpoint, err)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("DELETE %s returned HTTP %d: %s", endpoint, resp.StatusCode, string(body))
 	}
@@ -467,7 +487,7 @@ func loadDevicesFile(path string) (DevicesFile, error) {
 	var df DevicesFile
 	dec := yaml.NewDecoder(f)
 	dec.KnownFields(true)
-	if err := dec.Decode(&df); err != nil {
+	if err := dec.Decode(&df); err != nil && !errors.Is(err, io.EOF) {
 		return DevicesFile{}, err
 	}
 	if len(df.DeviceList) == 0 && strings.ToLower(os.Getenv("ALLOW_EMPTY_DEVICE_LIST")) != "true" {
@@ -504,7 +524,13 @@ func withManagedLabel(labels []string) []string {
 	return out
 }
 
-// normalizeProtocols ensures YAML map[any]any nested types don't break JSON marshaling.
+const maxHTTPBodyBytes = 10 << 20 // 10 MiB
+
+func readLimitedBody(r io.Reader) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(r, maxHTTPBodyBytes))
+}
+
+// normalizeProtocols recursively converts YAML map[any]any values so JSON marshaling never fails.
 func normalizeProtocols(in map[string]map[string]any) map[string]map[string]any {
 	if in == nil {
 		return map[string]map[string]any{}
@@ -513,11 +539,36 @@ func normalizeProtocols(in map[string]map[string]any) map[string]map[string]any 
 	for proto, props := range in {
 		clean := make(map[string]any, len(props))
 		for k, v := range props {
-			clean[k] = v
+			clean[k] = normalizeYAMLValue(v)
 		}
 		out[proto] = clean
 	}
 	return out
+}
+
+func normalizeYAMLValue(v any) any {
+	switch val := v.(type) {
+	case map[any]any:
+		m := make(map[string]any, len(val))
+		for k, item := range val {
+			m[fmt.Sprintf("%v", k)] = normalizeYAMLValue(item)
+		}
+		return m
+	case map[string]any:
+		m := make(map[string]any, len(val))
+		for k, item := range val {
+			m[k] = normalizeYAMLValue(item)
+		}
+		return m
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = normalizeYAMLValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func envOrDefault(k, fallback string) string {
@@ -532,6 +583,7 @@ func envIntOrDefault(k string, fallback int) int {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			return n
 		}
+		log.Printf("WARNING: ignoring invalid %s=%q; using default %d", k, v, fallback)
 	}
 	return fallback
 }

@@ -72,7 +72,7 @@ TOPICS=(
 )
 for topic in "${TOPICS[@]}"; do
   MSG="$(docker exec external-mqtt-broker \
-    mosquitto_sub -h localhost -t "$topic" -C 1 -W 15)"
+    mosquitto_sub -h localhost -t "$topic" -C 1 -W 15 || true)"
   if [[ -z "$MSG" ]]; then
     echo "ERROR: No MQTT message received on topic '$topic' within 15s" >&2
     exit 1

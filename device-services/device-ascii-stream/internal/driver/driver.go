@@ -2,9 +2,11 @@ package driver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"regexp"
 	"strconv"
@@ -27,6 +29,7 @@ const (
 	semicolonFF              = ";FF"
 	defaultReconnectInterval = 5 * time.Second
 	tcpKeepAliveInterval     = 15 * time.Second
+	maxFrameBytes            = 64 * 1024
 )
 
 type asciiConfig struct {
@@ -129,6 +132,9 @@ func (d *Driver) AddDevice(deviceName string, protocols map[string]models.Protoc
 	if err != nil {
 		return err
 	}
+	if adminState == models.Locked {
+		return d.RemoveDevice(deviceName, protocols)
+	}
 	d.mu.Lock()
 	existing := d.clients[deviceName]
 	if existing != nil && existing.cfg == cfg && !existing.isClosed() {
@@ -172,6 +178,9 @@ func (d *Driver) Discover() error {
 }
 
 func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]models.ProtocolProperties, reqs []dsModels.CommandRequest) ([]*dsModels.CommandValue, error) {
+	if len(reqs) == 0 {
+		return []*dsModels.CommandValue{}, nil
+	}
 	cfg, err := parseASCIIConfig(protocols)
 	if err != nil {
 		return nil, err
@@ -253,6 +262,9 @@ func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]mode
 func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]models.ProtocolProperties, reqs []dsModels.CommandRequest, params []*dsModels.CommandValue) error {
 	if len(reqs) != len(params) {
 		return fmt.Errorf("request count (%d) does not match parameter count (%d)", len(reqs), len(params))
+	}
+	if len(reqs) == 0 {
+		return nil
 	}
 	cfg, err := parseASCIIConfig(protocols)
 	if err != nil {
@@ -513,7 +525,12 @@ func (tc *tcpClient) tryDial() error {
 	}
 
 	tc.stateMu.Lock()
-	if tc.closed || tc.conn != nil {
+	if tc.closed {
+		tc.stateMu.Unlock()
+		_ = conn.Close()
+		return fmt.Errorf("device %q client was closed", tc.name)
+	}
+	if tc.conn != nil {
 		tc.stateMu.Unlock()
 		_ = conn.Close()
 		return nil
@@ -644,15 +661,19 @@ func containsWriteTerminator(s, term string) bool {
 
 func readLineWithTerm(r *bufio.Reader, term string) (string, error) {
 	if term == semicolonFF {
-		var frame strings.Builder
+		termBytes := []byte(term)
+		frame := make([]byte, 0, 256)
 		for {
 			b, err := r.ReadByte()
 			if err != nil {
 				return "", err
 			}
-			frame.WriteByte(b)
-			if b == 'F' && strings.HasSuffix(frame.String(), term) {
-				return strings.TrimSuffix(frame.String(), term), nil
+			frame = append(frame, b)
+			if len(frame) > maxFrameBytes {
+				return "", fmt.Errorf("response frame exceeds %d bytes without %q terminator", maxFrameBytes, term)
+			}
+			if b == 'F' && bytes.HasSuffix(frame, termBytes) {
+				return string(frame[:len(frame)-len(termBytes)]), nil
 			}
 		}
 	}
@@ -660,11 +681,22 @@ func readLineWithTerm(r *bufio.Reader, term string) (string, error) {
 	if term == "\r" {
 		delim = '\r'
 	}
-	raw, err := r.ReadString(delim)
-	if err != nil {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice(delim)
+		if len(buf)+len(chunk) > maxFrameBytes {
+			return "", fmt.Errorf("response line exceeds %d bytes without terminator", maxFrameBytes)
+		}
+		buf = append(buf, chunk...)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
 		return "", err
 	}
-	line := strings.TrimRight(raw, "\r\n")
+	line := strings.TrimRight(string(buf), "\r\n")
 	if term == "\r" {
 		line = strings.TrimLeft(line, "\n")
 	}
@@ -693,9 +725,19 @@ func parseValue(valueType, raw string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("non-finite float32 %q", s)
+		}
 		return float32(v), nil
 	case common.ValueTypeFloat64:
-		return strconv.ParseFloat(s, 64)
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return nil, err
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("non-finite float64 %q", s)
+		}
+		return v, nil
 	case common.ValueTypeInt8:
 		v, err := strconv.ParseInt(s, 10, 8)
 		return int8(v), err
@@ -735,11 +777,17 @@ func extractParamValue(valueType string, param *dsModels.CommandValue) (any, str
 		if err != nil {
 			return nil, "", err
 		}
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return nil, "", fmt.Errorf("non-finite float32 value")
+		}
 		return v, strconv.FormatFloat(float64(v), 'f', -1, 32), nil
 	case common.ValueTypeFloat64:
 		v, err := param.Float64Value()
 		if err != nil {
 			return nil, "", err
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, "", fmt.Errorf("non-finite float64 value")
 		}
 		return v, strconv.FormatFloat(v, 'f', -1, 64), nil
 	case common.ValueTypeInt8:
@@ -888,6 +936,9 @@ func propToInt(v any, fallback int) (int, error) {
 	case int64:
 		return int(val), nil
 	case float64:
+		if math.IsNaN(val) || math.IsInf(val, 0) || val != math.Trunc(val) {
+			return 0, fmt.Errorf("non-integer number %v", val)
+		}
 		return int(val), nil
 	case string:
 		s := strings.TrimSpace(val)

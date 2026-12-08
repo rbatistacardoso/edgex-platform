@@ -1,7 +1,10 @@
 package driver
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -66,10 +69,15 @@ func (d *Driver) Start() error {
 
 func (d *Driver) Stop(force bool) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	clients := make([]*deviceClient, 0, len(d.clients))
 	for name, dc := range d.clients {
-		dc.closeClient()
+		clients = append(clients, dc)
 		delete(d.clients, name)
+	}
+	d.mu.Unlock()
+
+	for _, dc := range clients {
+		dc.closeClient()
 	}
 	return nil
 }
@@ -79,8 +87,18 @@ func (d *Driver) AddDevice(deviceName string, protocols map[string]models.Protoc
 	if err != nil {
 		return err
 	}
+	if adminState == models.Locked {
+		return d.RemoveDevice(deviceName, protocols)
+	}
 	d.mu.Lock()
+	if d.clients == nil {
+		d.clients = make(map[string]*deviceClient)
+	}
 	existing := d.clients[deviceName]
+	if existing != nil && existing.matchesActive(cfg) {
+		d.mu.Unlock()
+		return nil
+	}
 	d.clients[deviceName] = &deviceClient{cfg: cfg}
 	d.mu.Unlock()
 	if existing != nil {
@@ -121,6 +139,9 @@ func (e validationError) Error() string { return e.err.Error() }
 func (e validationError) Unwrap() error { return e.err }
 
 func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]models.ProtocolProperties, reqs []dsModels.CommandRequest) ([]*dsModels.CommandValue, error) {
+	if len(reqs) == 0 {
+		return []*dsModels.CommandValue{}, nil
+	}
 	cfg, err := parseEIPConfig(protocols)
 	if err != nil {
 		return nil, err
@@ -161,6 +182,9 @@ func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]mode
 func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]models.ProtocolProperties, reqs []dsModels.CommandRequest, params []*dsModels.CommandValue) error {
 	if len(reqs) != len(params) {
 		return fmt.Errorf("request count (%d) does not match parameter count (%d)", len(reqs), len(params))
+	}
+	if len(reqs) == 0 {
+		return nil
 	}
 	cfg, err := parseEIPConfig(protocols)
 	if err != nil {
@@ -242,8 +266,7 @@ func (d *Driver) withClient(deviceName string, cfg eipConfig, fn func(*gologix.C
 	}
 
 	if err := fn(dc.client); err != nil {
-		var ve validationError
-		if !isValidationErr(err, &ve) {
+		if !shouldKeepSession(dc.client, err) {
 			_ = dc.client.Disconnect()
 			dc.client = nil
 		}
@@ -253,11 +276,51 @@ func (d *Driver) withClient(deviceName string, cfg eipConfig, fn func(*gologix.C
 }
 
 func isValidationErr(err error, target *validationError) bool {
-	if ve, ok := err.(validationError); ok {
-		*target = ve
+	return errors.As(err, target)
+}
+
+// shouldKeepSession returns true when an error is a local validation or CIP application-level
+// status error (e.g. unknown tag or privilege violation) rather than a broken transport/session.
+func shouldKeepSession(client *gologix.Client, err error) bool {
+	var ve validationError
+	if isValidationErr(err, &ve) {
 		return true
 	}
+	if client == nil || !client.Connected() {
+		return false
+	}
+	var netErr net.Error
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr) {
+		return false
+	}
+	var cipErr gologix.CIPStatusError
+	if errors.As(err, &cipErr) {
+		return cipErr.Status != gologix.CIPStatus_ConnectionFailure &&
+			cipErr.Status != gologix.CIPStatus_ConnectionLost
+	}
+	msg := err.Error()
+	for _, token := range []string{
+		"PathSegmentError",
+		"PathDestinationUnknown",
+		"InvalidParameterValue",
+		"InvalidAttributeValue",
+		"AttributeNotSettable",
+		"PrivilegeViolation",
+		"ServiceNotSupported",
+		"ObjectDoesNotExist",
+		"GeneralError",
+	} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
 	return false
+}
+
+func (dc *deviceClient) matchesActive(cfg eipConfig) bool {
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	return !dc.closed && dc.cfg == cfg
 }
 
 func (dc *deviceClient) closeClient() {
@@ -310,6 +373,9 @@ func readTagTyped(client *gologix.Client, tagName, valueType string) (any, error
 		if err := client.Read(tagName, &v); err != nil {
 			return nil, err
 		}
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return nil, validationError{fmt.Errorf("non-finite float32 value from tag %q", tagName)}
+		}
 		return v, nil
 	default:
 		return nil, fmt.Errorf("unsupported EtherNet/IP valueType %q (supported: Bool, Int16, Int32, Float32)", valueType)
@@ -328,7 +394,14 @@ func extractTypedParam(valueType string, param *dsModels.CommandValue) (any, err
 	case common.ValueTypeInt32:
 		return param.Int32Value()
 	case common.ValueTypeFloat32:
-		return param.Float32Value()
+		v, err := param.Float32Value()
+		if err != nil {
+			return nil, err
+		}
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return nil, fmt.Errorf("non-finite float32 value")
+		}
+		return v, nil
 	default:
 		return nil, fmt.Errorf("unsupported EtherNet/IP valueType %q (supported: Bool, Int16, Int32, Float32)", valueType)
 	}
@@ -336,7 +409,7 @@ func extractTypedParam(valueType string, param *dsModels.CommandValue) (any, err
 
 func extractTagName(req dsModels.CommandRequest) (string, error) {
 	raw, ok := req.Attributes["tagName"]
-	if !ok {
+	if !ok || raw == nil {
 		return "", fmt.Errorf("resource %q missing required attribute 'tagName'", req.DeviceResourceName)
 	}
 	tagName := strings.TrimSpace(fmt.Sprintf("%v", raw))
@@ -360,7 +433,7 @@ func parseEIPConfig(protocols map[string]models.ProtocolProperties) (eipConfig, 
 		return eipConfig{}, fmt.Errorf("invalid %s Port: %v", protocolName, props["Port"])
 	}
 	slot, err := propToInt(props["Slot"], defaultSlot)
-	if err != nil || slot < 0 {
+	if err != nil || slot < 0 || slot > 255 {
 		return eipConfig{}, fmt.Errorf("invalid %s Slot: %v", protocolName, props["Slot"])
 	}
 	timeoutMs, err := propToInt(props["TimeoutMs"], defaultTimeoutMs)
@@ -392,6 +465,9 @@ func propToInt(v any, fallback int) (int, error) {
 	case int64:
 		return int(val), nil
 	case float64:
+		if math.IsNaN(val) || math.IsInf(val, 0) || val != math.Trunc(val) {
+			return 0, fmt.Errorf("non-integer number %v", val)
+		}
 		return int(val), nil
 	case string:
 		s := strings.TrimSpace(val)

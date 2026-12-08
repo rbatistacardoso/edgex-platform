@@ -22,6 +22,7 @@ import (
 	"github.com/edgexfoundry/go-mod-core-contracts/v4/common"
 	"github.com/edgexfoundry/go-mod-core-contracts/v4/dtos"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -60,7 +61,7 @@ type Site struct{ Plant, Area, IPC string }
 // Fields are the reading values a column can take. Numeric and boolean fields are NULL when the
 // reading is not of that kind, so one table can hold every value type.
 var Fields = map[string]func(site Site, e dtos.Event, r dtos.BaseReading) any{
-	"time":         func(_ Site, _ dtos.Event, r dtos.BaseReading) any { return time.Unix(0, r.Origin).UTC() },
+	"time":         func(_ Site, e dtos.Event, r dtos.BaseReading) any { return readingTime(e, r) },
 	"plant":        func(s Site, _ dtos.Event, _ dtos.BaseReading) any { return s.Plant },
 	"area":         func(s Site, _ dtos.Event, _ dtos.BaseReading) any { return s.Area },
 	"ipc":          func(s Site, _ dtos.Event, _ dtos.BaseReading) any { return s.IPC },
@@ -94,14 +95,21 @@ func ParseColumns(cfg Config) ([]string, error) {
 			return nil, fmt.Errorf("TimescaleExport.Columns: unknown field %q (valid: %s)", c, fieldNames())
 		}
 	}
-	highest := 0
+	seen := make(map[int]bool, len(cols))
 	for _, m := range placeholderRE.FindAllStringSubmatch(cfg.InsertSQL, -1) {
-		if n, _ := strconv.Atoi(m[1]); n > highest {
-			highest = n
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("TimescaleExport.InsertSQL contains invalid placeholder $%s", m[1])
 		}
+		if n > len(cols) {
+			return nil, fmt.Errorf("TimescaleExport.InsertSQL references $%d but Columns lists %d fields", n, len(cols))
+		}
+		seen[n] = true
 	}
-	if highest != len(cols) {
-		return nil, fmt.Errorf("TimescaleExport.InsertSQL uses $1..$%d but Columns lists %d fields", highest, len(cols))
+	for i := 1; i <= len(cols); i++ {
+		if !seen[i] {
+			return nil, fmt.Errorf("TimescaleExport.InsertSQL is missing placeholder $%d (Columns lists %d fields)", i, len(cols))
+		}
 	}
 	return cols, nil
 }
@@ -139,11 +147,40 @@ type Exporter struct {
 
 // New validates the configuration and returns an Exporter.
 func New(cfg Config, site Site, creds Credentials) (*Exporter, error) {
+	if strings.TrimSpace(cfg.Host) == "" {
+		return nil, errors.New("TimescaleExport.Host is empty")
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(cfg.Port))
+	if err != nil || port <= 0 || port > 65535 {
+		return nil, fmt.Errorf("TimescaleExport.Port %q is not a valid port (1-65535)", cfg.Port)
+	}
+	if strings.TrimSpace(cfg.Database) == "" {
+		return nil, errors.New("TimescaleExport.Database is empty")
+	}
+	if strings.TrimSpace(cfg.SecretName) == "" {
+		return nil, errors.New("TimescaleExport.SecretName is empty")
+	}
+	if strings.TrimSpace(cfg.ConnectTimeout) != "" {
+		if d, err := time.ParseDuration(cfg.ConnectTimeout); err != nil || d <= 0 {
+			return nil, fmt.Errorf("TimescaleExport.ConnectTimeout %q is not a positive duration", cfg.ConnectTimeout)
+		}
+	}
 	cols, err := ParseColumns(cfg)
 	if err != nil {
 		return nil, err
 	}
 	return &Exporter{cfg: cfg, cols: cols, site: site, creds: creds}, nil
+}
+
+// Close releases the PostgreSQL connection pool, if initialized.
+func (x *Exporter) Close() {
+	x.mu.Lock()
+	pool := x.pool
+	x.pool = nil
+	x.mu.Unlock()
+	if pool != nil {
+		pool.Close()
+	}
 }
 
 // Export writes every reading of the event in one transaction. On failure it hands the event to
@@ -158,6 +195,10 @@ func (x *Exporter) Export(ctx interfaces.AppFunctionContext, data any) (bool, an
 		return false, nil
 	}
 	if err := x.write(rows); err != nil {
+		if isPermanentPGError(err) {
+			ctx.LoggingClient().Errorf("timescale export of %d reading(s) from %s failed permanently (not retrying): %v", len(rows), event.DeviceName, err)
+			return false, err
+		}
 		if payload, mErr := json.Marshal(event); mErr == nil {
 			ctx.SetRetryData(payload)
 		}
@@ -175,13 +216,17 @@ func (x *Exporter) write(rows [][]any) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), x.timeout())
 	defer cancel()
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		batch := &pgx.Batch{}
 		for _, args := range rows {
 			batch.Queue(x.cfg.InsertSQL, args...)
 		}
 		return tx.SendBatch(ctx, batch).Close()
 	})
+	if err != nil && isAuthPGError(err) {
+		x.Close()
+	}
+	return err
 }
 
 func (x *Exporter) connect() (*pgxpool.Pool, error) {
@@ -197,6 +242,15 @@ func (x *Exporter) connect() (*pgxpool.Pool, error) {
 	pcfg, err := pgxpool.ParseConfig(connURL(x.cfg, user, password, x.timeout()))
 	if err != nil {
 		return nil, fmt.Errorf("TimescaleExport connection settings: %w", err)
+	}
+	pcfg.BeforeConnect = func(_ context.Context, cc *pgx.ConnConfig) error {
+		u, p, err := x.creds()
+		if err != nil {
+			return fmt.Errorf("reading secret %q: %w", x.cfg.SecretName, err)
+		}
+		cc.User = u
+		cc.Password = p
+		return nil
 	}
 	pool, err := pgxpool.NewWithConfig(context.Background(), pcfg)
 	if err != nil {
@@ -238,6 +292,9 @@ func toEvent(data any) (dtos.Event, error) {
 	case dtos.Event:
 		return v, nil
 	case *dtos.Event:
+		if v == nil {
+			return dtos.Event{}, errors.New("timescale export: nil Event pointer")
+		}
 		return *v, nil
 	case []byte:
 		var e dtos.Event
@@ -317,6 +374,42 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+func readingTime(e dtos.Event, r dtos.BaseReading) time.Time {
+	if r.Origin > 0 {
+		return time.Unix(0, r.Origin).UTC()
+	}
+	if e.Origin > 0 {
+		return time.Unix(0, e.Origin).UTC()
+	}
+	return time.Now().UTC()
+}
+
+// isPermanentPGError reports PostgreSQL errors that will never succeed on retry
+// (data/constraint violations or static SQL/column/type mismatches).
+func isPermanentPGError(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	if strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23") {
+		return true
+	}
+	switch pgErr.Code {
+	case "42601", "42703", "42804", "42883":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAuthPGError(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	return strings.HasPrefix(pgErr.Code, "28")
 }
 
 func fieldNames() string {

@@ -4,7 +4,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/danomagnum/gologix"
@@ -20,27 +19,36 @@ func main() {
 	}
 	router.Handle(path.Bytes(), provider)
 
-	_ = provider.TagWrite("Motor_Speed", float32(1480.5))
-	_ = provider.TagWrite("Cycle_Count", int32(100))
-	_ = provider.TagWrite("Fault_Code", int16(0))
-	_ = provider.TagWrite("Speed_Setpoint", float32(1500.0))
-	_ = provider.TagWrite("Run_Enable", bool(true))
+	for tag, val := range map[string]any{
+		"Motor_Speed":    float32(1480.5),
+		"Cycle_Count":    int32(100),
+		"Fault_Code":     int16(0),
+		"Speed_Setpoint": float32(1500.0),
+		"Run_Enable":     bool(true),
+	} {
+		if err := provider.TagWrite(tag, val); err != nil {
+			log.Fatalf("seed tag %q: %v", tag, err)
+		}
+	}
 
-	// Increment Cycle_Count periodically to simulate live PLC activity.
-	// MapTagProvider stores tag names lowercased (CIP tag names are
-	// case-insensitive), so the map key must be lowercased too.
-	cycleKey := strings.ToLower("Cycle_Count")
+	// Increment Cycle_Count periodically via the public TagProvider interface.
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
-			provider.Mutex.Lock()
-			if cur, ok := provider.Data[cycleKey].(int32); ok {
-				provider.Data[cycleKey] = cur + 1
-			} else {
-				log.Printf("Cycle_Count not found as int32 in tag map (key %q)", cycleKey)
+			raw, err := provider.TagRead("Cycle_Count", 1)
+			if err != nil {
+				log.Printf("read Cycle_Count: %v", err)
+				continue
 			}
-			provider.Mutex.Unlock()
+			cur, ok := raw.(int32)
+			if !ok {
+				log.Printf("Cycle_Count unexpected type %T", raw)
+				continue
+			}
+			if err := provider.TagWrite("Cycle_Count", cur+1); err != nil {
+				log.Printf("write Cycle_Count: %v", err)
+			}
 		}
 	}()
 

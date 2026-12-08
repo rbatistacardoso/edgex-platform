@@ -15,10 +15,11 @@ RUN SDK=$(go list -m -f '{{.Version}}' github.com/edgexfoundry/app-functions-sdk
       -o /out/app-timescale-export ./cmd
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10001 appuser
 WORKDIR /
 COPY --from=builder /out/app-timescale-export /app-timescale-export
 COPY --from=builder /src/cmd/res /res
 
+USER 10001:10001
 EXPOSE 59741
 ENTRYPOINT ["/app-timescale-export"]

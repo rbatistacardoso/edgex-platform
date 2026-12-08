@@ -13,16 +13,20 @@ import (
 const serviceKey = "app-timescale-export"
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	service, ok := pkg.NewAppService(serviceKey)
 	if !ok {
-		os.Exit(1)
+		return 1
 	}
 	lc := service.LoggingClient()
 
 	cfg := &export.ServiceConfig{}
 	if err := service.LoadCustomConfig(cfg, "TimescaleExport"); err != nil {
 		lc.Errorf("loading TimescaleExport configuration: %v", err)
-		os.Exit(1)
+		return 1
 	}
 	tc := cfg.TimescaleExport
 
@@ -39,8 +43,9 @@ func main() {
 	exporter, err := export.New(tc, site, creds)
 	if err != nil {
 		lc.Errorf("invalid TimescaleExport configuration: %v", err)
-		os.Exit(1)
+		return 1
 	}
+	defer exporter.Close()
 
 	// Optional filters first; empty lists mean "everything".
 	var pipeline []interfaces.AppFunction
@@ -54,13 +59,13 @@ func main() {
 
 	if err := service.SetDefaultFunctionsPipeline(pipeline...); err != nil {
 		lc.Errorf("setting the pipeline: %v", err)
-		os.Exit(1)
+		return 1
 	}
 	lc.Infof("exporting to %s:%s/%s with columns %s", tc.Host, tc.Port, tc.Database, tc.Columns)
 
 	if err := service.Run(); err != nil {
 		lc.Errorf("Run returned error: %v", err)
-		os.Exit(1)
+		return 1
 	}
-	os.Exit(0)
+	return 0
 }

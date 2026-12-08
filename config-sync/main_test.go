@@ -57,7 +57,9 @@ deviceList:
 		case r.URL.Path == "/api/v3/deviceprofile/uploadfile" && r.Method == http.MethodPost:
 			if err := r.ParseMultipartForm(1 << 20); err == nil {
 				if fh := r.MultipartForm.File["file"]; len(fh) == 1 && fh[0].Filename == "unused.yaml" {
-					t.Fatalf("unreferenced profile must not be uploaded")
+					t.Errorf("unreferenced profile must not be uploaded")
+					http.Error(w, "unreferenced profile", http.StatusInternalServerError)
+					return
 				}
 			}
 			// Simulate one profile existing (409 -> PUT) and one new (201)
@@ -73,7 +75,9 @@ deviceList:
 			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == "/api/v3/device/all":
 			if r.URL.Query().Get("labels") != managedLabel {
-				t.Fatalf("expected labels=%s, got %q", managedLabel, r.URL.RawQuery)
+				t.Errorf("expected labels=%s, got %q", managedLabel, r.URL.RawQuery)
+				http.Error(w, "wrong labels query", http.StatusBadRequest)
+				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"devices": []map[string]string{
@@ -99,7 +103,8 @@ deviceList:
 			deletedStale = true
 			w.WriteHeader(http.StatusOK)
 		default:
-			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.Error(w, "unexpected request", http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()
@@ -204,8 +209,11 @@ deviceResources:
     attributes: { readCommand: "T?", readRegex: "^T=(" }
     properties: { valueType: "Float32", readWrite: "R" }
   - name: "SP"
-    attributes: { readCommand: "SP?", readRegex: "^SP=(.*)$", writeTemplate: "SET:SP" }
+    attributes: { readCommand: "SP?", readRegex: "^SP=(.*)$", writeTemplate: "SET:{{if .}}ON" }
     properties: { valueType: "Float32", readWrite: "RW" }
+  - name: "EmptyWrite"
+    attributes: {}
+    properties: { valueType: "Bool", readWrite: "W" }
 `
 	modbusBad := `name: "PM"
 deviceResources:
@@ -255,7 +263,8 @@ deviceList:
 		`outside the gateway's OT networks`,
 		`"Meter-01": duplicate name`,
 		`readRegex does not compile`,
-		`writeTemplate has no {value}`,
+		`writeTemplate does not parse`,
+		`writable resource missing attribute writeTemplate`,
 		`serviceName "device-ethernetip" is not shipped`,
 		`profile "Not-In-Catalog" not found`,
 	} {
@@ -278,11 +287,180 @@ func TestSyncDoesNotTouchEdgeXWhenInvalid(t *testing.T) {
 	writeFile(t, filepath.Join(tmp, "profiles", "pm.yaml"), modbusProfileYAML("PM"))
 	writeFile(t, filepath.Join(tmp, "devices.yaml"), "deviceList:\n  - name: A\n    serviceName: device-modbus\n    profileName: Missing\n    protocols: {modbus-tcp: {Address: x}}\n")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Fatalf("no request expected, got %s %s", r.Method, r.URL)
+		t.Errorf("no request expected, got %s %s", r.Method, r.URL)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 	cfg := Config{CoreMetadataURL: srv.URL, ProfilesDir: filepath.Join(tmp, "profiles"), DevicesFile: filepath.Join(tmp, "devices.yaml"), WaitTimeout: time.Second}
 	if err := runSync(context.Background(), srv.Client(), cfg, ValidateOptions{}); err == nil {
 		t.Fatal("expected validation error")
+	}
+}
+
+func TestValidateAcceptsASCIIVariantsAndDevCatalog(t *testing.T) {
+	asciiVariants := `name: "ASCII-Variants"
+deviceResources:
+  - name: "RawLine"
+    attributes: { readCommand: "*IDN?" }
+    properties: { valueType: "String", readWrite: "R" }
+  - name: "Toggle"
+    attributes: { readCommand: "OUT?", writeTemplate: "{{if .}}ON{{else}}OFF{{end}}", writeAckRegex: "^OK$" }
+    properties: { valueType: "Bool", readWrite: "RW" }
+  - name: "Reset"
+    attributes: { writeTemplate: "HWRESET" }
+    properties: { valueType: "Bool", readWrite: "W" }
+`
+	devices := `
+deviceList:
+  - name: "Inst-01"
+    serviceName: "device-ascii-stream"
+    profileName: "ASCII-Variants"
+    protocols:
+      ascii-tcp: { Host: "10.10.0.30", Port: "9001" }
+`
+	if err := mustValidate(t, map[string]string{"ascii.yaml": asciiVariants}, devices, ValidateOptions{}); err != nil {
+		t.Fatalf("expected valid ASCII variants, got: %v", err)
+	}
+
+	// Validate every real profile shipped in ../dev/profiles against its matching driver.
+	devProfilesDir := filepath.Join("..", "dev", "profiles")
+	cat, err := loadCatalog(devProfilesDir)
+	if err != nil {
+		t.Fatalf("loadCatalog(%s): %v", devProfilesDir, err)
+	}
+	profileServices := map[string]string{
+		"Sample-Power-Meter-Profile": "device-modbus",
+		"CompactLogix-PLC-Profile":   "device-ethernetip",
+		"ASCII-Instrument-Profile":   "device-ascii-stream",
+		"MKS-937A-Profile":           "device-ascii-stream",
+		"MKS-937B-Profile":           "device-ascii-stream",
+		"Agilent-33521A-Profile":     "device-ascii-stream",
+		"RS-SML01-Profile":           "device-ascii-stream",
+	}
+	var devList strings.Builder
+	devList.WriteString("deviceList:\n")
+	for name := range cat {
+		svc, ok := profileServices[name]
+		if !ok {
+			t.Fatalf("unmapped profile %q in %s: add it to profileServices so it stays covered", name, devProfilesDir)
+		}
+		devList.WriteString("  - name: \"Dev-" + name + "\"\n")
+		devList.WriteString("    serviceName: \"" + svc + "\"\n")
+		devList.WriteString("    profileName: \"" + name + "\"\n")
+		switch svc {
+		case "device-modbus":
+			devList.WriteString("    protocols:\n      modbus-tcp: { Address: \"10.10.0.1\", Port: \"502\" }\n")
+		case "device-ethernetip":
+			devList.WriteString("    protocols:\n      ethernetip: { Host: \"10.10.0.1\", Port: \"44818\", Slot: \"0\" }\n")
+		case "device-ascii-stream":
+			devList.WriteString("    protocols:\n      ascii-tcp: { Host: \"10.10.0.1\", Port: \"4001\", Terminator: \"CR\" }\n")
+		}
+	}
+	devFile := filepath.Join(t.TempDir(), "devices.yaml")
+	writeFile(t, devFile, devList.String())
+	if _, _, err := loadAndValidate(Config{ProfilesDir: devProfilesDir, DevicesFile: devFile}, ValidateOptions{}); err != nil {
+		t.Fatalf("dev/profiles failed validation:\n%v", err)
+	}
+}
+
+func TestConfigSyncEdgeCases(t *testing.T) {
+	// 1. Modbus bit index validation ("N.B" requires B in 0..15)
+	modbusBitBad := `name: "BitBad"
+deviceResources:
+  - name: "BadAlpha"
+    attributes: { primaryTable: "HOLDING_REGISTERS", startingAddress: "10.abc" }
+    properties: { valueType: "Bool", readWrite: "R" }
+  - name: "BadRange"
+    attributes: { primaryTable: "HOLDING_REGISTERS", startingAddress: "10.16" }
+    properties: { valueType: "Bool", readWrite: "R" }
+  - name: "GoodBit"
+    attributes: { primaryTable: "HOLDING_REGISTERS", startingAddress: "10.15" }
+    properties: { valueType: "Bool", readWrite: "R" }
+`
+	devs := `
+deviceList:
+  - name: "M1"
+    serviceName: "device-modbus"
+    profileName: "BitBad"
+    protocols: { modbus-tcp: { Address: "10.0.0.1", Port: "502" } }
+`
+	err := mustValidate(t, map[string]string{"bit.yaml": modbusBitBad}, devs, ValidateOptions{})
+	if err == nil || !strings.Contains(err.Error(), `invalid bit index "abc"`) || !strings.Contains(err.Error(), `invalid bit index "16"`) {
+		t.Fatalf("expected bit index errors, got: %v", err)
+	}
+
+	// 2. OnlyReferencedProfiles ignores broken unreferenced profile during sync
+	brokenUnused := `name: "BrokenUnused"
+deviceResources:
+  - name: "X"
+    properties: { valueType: "Int16", readWrite: "BAD" }
+`
+	goodDevs := `
+deviceList:
+  - name: "M1"
+    serviceName: "device-modbus"
+    profileName: "PM"
+    protocols: { modbus-tcp: { Address: "10.0.0.1", Port: "502" } }
+`
+	profiles := map[string]string{"pm.yaml": modbusProfileYAML("PM"), "unused.yaml": brokenUnused}
+	if err := mustValidate(t, profiles, goodDevs, ValidateOptions{}); err == nil {
+		t.Fatal("full validate must reject broken unused profile")
+	}
+	if err := mustValidate(t, profiles, goodDevs, ValidateOptions{OnlyReferencedProfiles: true}); err != nil {
+		t.Fatalf("OnlyReferencedProfiles must ignore broken unused profile, got: %v", err)
+	}
+
+	// 3. Empty/comment-only devices.yaml works when ALLOW_EMPTY_DEVICE_LIST=true
+	emptyPath := filepath.Join(t.TempDir(), "devices.yaml")
+	writeFile(t, emptyPath, "# intentionally empty\n")
+	t.Setenv("ALLOW_EMPTY_DEVICE_LIST", "true")
+	df, err := loadDevicesFile(emptyPath)
+	if err != nil || len(df.DeviceList) != 0 {
+		t.Fatalf("loadDevicesFile(empty, ALLOW_EMPTY_DEVICE_LIST=true) = %+v, %v", df, err)
+	}
+
+	// 4. normalizeProtocols handles nested map[any]any so json.Marshal succeeds
+	nested := map[string]map[string]any{
+		"custom": {"meta": map[any]any{1: "one", "nested": []any{map[any]any{true: "yes"}}}},
+	}
+	if _, err := json.Marshal(normalizeProtocols(nested)); err != nil {
+		t.Fatalf("json.Marshal(normalizeProtocols) failed: %v", err)
+	}
+
+	// 5. Quoted numeric property, empty resourceOperations, writable autoEvent, unsupported EIP valueType, bad protocol
+	badContractProfile := `name: "BadContract"
+deviceResources:
+  - name: "SP"
+    attributes: { tagName: "Motor_SP" }
+    properties: { valueType: "Float64", readWrite: "RW", maximum: "100" }
+deviceCommands:
+  - name: "EmptyCmd"
+    readWrite: "R"
+    resourceOperations: []
+`
+	badContractDevs := `
+deviceList:
+  - name: "PLC-Bad"
+    serviceName: "device-ethernetip"
+    profileName: "BadContract"
+    protocols:
+      ethernetip: { Host: "10.0.0.1", Slot: "300" }
+    autoEvents:
+      - { interval: "5s", onChange: false, sourceName: "SP" }
+`
+	err = mustValidate(t, map[string]string{"bad.yaml": badContractProfile}, badContractDevs, ValidateOptions{})
+	if err == nil {
+		t.Fatal("expected contract validation errors")
+	}
+	for _, want := range []string{
+		`quotes numeric property "maximum"`,
+		`deviceCommand "EmptyCmd" has no resourceOperations`,
+		`autoEvents must only read`,
+		`unsupported EtherNet/IP valueType "Float64"`,
+		`ethernetip Slot "300" must be an integer 0-255`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing expected error %q in:\n%v", want, err)
+		}
 	}
 }

@@ -5,10 +5,10 @@ import (
 	"github.com/edgexfoundry/device-sdk-go/v4/pkg/startup"
 )
 
-const (
-	serviceName = "device-ascii-stream"
-	version     = "1.0.0"
-)
+const serviceName = "device-ascii-stream"
+
+// version is stamped at build time via -ldflags "-X main.version=...".
+var version = "0.0.0-dev"
 
 func main() {
 	d := driver.NewDriver()

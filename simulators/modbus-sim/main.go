@@ -8,7 +8,10 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 )
+
+const modbusConnTimeout = 60 * time.Second
 
 type modbusStore struct {
 	mu          sync.Mutex
@@ -86,6 +89,9 @@ func (s *modbusStore) handlePDU(pdu []byte) []byte {
 		}
 		addr := int(binary.BigEndian.Uint16(pdu[1:3]))
 		val := binary.BigEndian.Uint16(pdu[3:5])
+		if val != 0x0000 && val != 0xFF00 {
+			return []byte{fc | 0x80, 0x03}
+		}
 		if addr >= len(s.coils) {
 			return []byte{fc | 0x80, 0x02}
 		}
@@ -128,6 +134,7 @@ func serveConn(conn net.Conn, store *modbusStore) {
 	defer conn.Close()
 	mbap := make([]byte, 7)
 	for {
+		_ = conn.SetDeadline(time.Now().Add(modbusConnTimeout))
 		if _, err := io.ReadFull(conn, mbap); err != nil {
 			return
 		}
@@ -169,6 +176,7 @@ func main() {
 		conn, err := ln.Accept()
 		if err != nil {
 			log.Printf("accept error: %v", err)
+			time.Sleep(100 * time.Millisecond)
 			continue
 		}
 		go serveConn(conn, store)

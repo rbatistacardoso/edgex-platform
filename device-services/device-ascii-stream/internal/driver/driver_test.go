@@ -613,3 +613,67 @@ func TestBackgroundReconnectSupervisor(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestReadLineWithTermRejectsOversizedFrames(t *testing.T) {
+	oversized := strings.Repeat("A", maxFrameBytes+10)
+	if _, err := readLineWithTerm(bufio.NewReader(strings.NewReader(oversized+"\n")), "\n"); err == nil {
+		t.Fatal("expected error for oversized LF frame")
+	}
+	if _, err := readLineWithTerm(bufio.NewReader(strings.NewReader(oversized+semicolonFF)), semicolonFF); err == nil {
+		t.Fatal("expected error for oversized SEMICOLON_FF frame")
+	}
+}
+
+func TestLockedDeviceReleasesConnection(t *testing.T) {
+	host, port, connCount := startMockASCIIServer(t, false)
+	drv := NewDriver()
+	drv.reconnectInterval = 50 * time.Millisecond
+	_ = drv.Initialize(nil)
+	t.Cleanup(func() { _ = drv.Stop(true) })
+
+	protocols := map[string]models.ProtocolProperties{
+		"ascii-tcp": {"Host": host, "Port": port, "Terminator": "CRLF", "TimeoutMs": "500"},
+	}
+	if err := drv.AddDevice("locked-dev", protocols, models.Locked); err != nil {
+		t.Fatalf("AddDevice(LOCKED): %v", err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if connCount.Load() != 0 {
+		t.Fatalf("locked device must not open a TCP connection, got %d", connCount.Load())
+	}
+
+	if err := drv.UpdateDevice("locked-dev", protocols, models.Unlocked); err != nil {
+		t.Fatalf("UpdateDevice(UNLOCKED): %v", err)
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for connCount.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if connCount.Load() == 0 {
+		t.Fatal("unlocked device did not connect")
+	}
+
+	if err := drv.UpdateDevice("locked-dev", protocols, models.Locked); err != nil {
+		t.Fatalf("UpdateDevice(LOCKED): %v", err)
+	}
+	drv.mu.Lock()
+	_, stillPresent := drv.clients["locked-dev"]
+	drv.mu.Unlock()
+	if stillPresent {
+		t.Fatal("locking device must remove and close its active client")
+	}
+}
+
+func TestRejectsNonFiniteFloatsAndFractionalInts(t *testing.T) {
+	for _, raw := range []string{"NaN", "Inf", "-Inf", "+Inf"} {
+		if _, err := parseValue(common.ValueTypeFloat32, raw); err == nil {
+			t.Errorf("parseValue(Float32, %q) should fail", raw)
+		}
+		if _, err := parseValue(common.ValueTypeFloat64, raw); err == nil {
+			t.Errorf("parseValue(Float64, %q) should fail", raw)
+		}
+	}
+	if _, err := propToInt(float64(502.5), 0); err == nil {
+		t.Error("propToInt(502.5) should fail")
+	}
+}

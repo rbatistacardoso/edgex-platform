@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"text/template"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -23,8 +24,15 @@ type profileResource struct {
 	Name       string         `yaml:"name"`
 	Attributes map[string]any `yaml:"attributes"`
 	Properties struct {
-		ValueType string `yaml:"valueType"`
-		ReadWrite string `yaml:"readWrite"`
+		ValueType string    `yaml:"valueType"`
+		ReadWrite string    `yaml:"readWrite"`
+		Minimum   yaml.Node `yaml:"minimum"`
+		Maximum   yaml.Node `yaml:"maximum"`
+		Scale     yaml.Node `yaml:"scale"`
+		Offset    yaml.Node `yaml:"offset"`
+		Base      yaml.Node `yaml:"base"`
+		Mask      yaml.Node `yaml:"mask"`
+		Shift     yaml.Node `yaml:"shift"`
 	} `yaml:"properties"`
 }
 
@@ -120,6 +128,8 @@ type ValidateOptions struct {
 	AllowedServices []string
 	// OTNetworks, if set, requires every device host/address that is an IP to fall inside one of them.
 	OTNetworks []netip.Prefix
+	// OnlyReferencedProfiles skips structural checks on catalog profiles not referenced by devices.
+	OnlyReferencedProfiles bool
 }
 
 // validate checks the catalog structure, devices and their references.
@@ -128,11 +138,20 @@ func validate(cat Catalog, devices []DeviceSpec, opts ValidateOptions) error {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	names := make([]string, 0, len(cat))
-	for n := range cat {
-		names = append(names, n)
+	var names []string
+	if opts.OnlyReferencedProfiles {
+		for _, n := range referencedProfiles(devices) {
+			if _, ok := cat[n]; ok {
+				names = append(names, n)
+			}
+		}
+	} else {
+		names = make([]string, 0, len(cat))
+		for n := range cat {
+			names = append(names, n)
+		}
+		sort.Strings(names)
 	}
-	sort.Strings(names)
 	for _, n := range names {
 		for _, p := range checkProfileStructure(cat[n]) {
 			add("profile %q: %s", n, p)
@@ -165,6 +184,10 @@ func validate(cat Catalog, devices []DeviceSpec, opts ValidateOptions) error {
 		}
 		if len(d.Protocols) == 0 {
 			add("device %q: no protocols defined", d.Name)
+		} else {
+			for _, p := range checkDeviceProtocols(d) {
+				add("device %q: %s", d.Name, p)
+			}
 		}
 		for _, p := range checkOTAddresses(d, opts.OTNetworks) {
 			add("device %q: %s", d.Name, p)
@@ -179,8 +202,8 @@ func validate(cat Catalog, devices []DeviceSpec, opts ValidateOptions) error {
 			if dur, err := time.ParseDuration(ae.Interval); err != nil || dur <= 0 {
 				add("device %q: autoEvent interval %q is not a positive duration", d.Name, ae.Interval)
 			}
-			if !profileHasSource(prof, ae.SourceName) {
-				add("device %q: autoEvent sourceName %q not found in profile %q", d.Name, ae.SourceName, prof.Name)
+			if reason := checkAutoEventSource(prof, ae.SourceName); reason != "" {
+				add("device %q: %s", d.Name, reason)
 			}
 		}
 
@@ -227,6 +250,22 @@ func checkProfileStructure(p Profile) []string {
 		if !validReadWrite[r.Properties.ReadWrite] {
 			out = append(out, fmt.Sprintf("deviceResource %q has invalid properties.readWrite %q", r.Name, r.Properties.ReadWrite))
 		}
+		for _, numProp := range []struct {
+			name string
+			node yaml.Node
+		}{
+			{"minimum", r.Properties.Minimum},
+			{"maximum", r.Properties.Maximum},
+			{"scale", r.Properties.Scale},
+			{"offset", r.Properties.Offset},
+			{"base", r.Properties.Base},
+			{"mask", r.Properties.Mask},
+			{"shift", r.Properties.Shift},
+		} {
+			if numProp.node.Kind == yaml.ScalarNode && numProp.node.Tag == "!!str" {
+				out = append(out, fmt.Sprintf("deviceResource %q quotes numeric property %q (%q); EdgeX v4 requires a YAML number", r.Name, numProp.name, numProp.node.Value))
+			}
+		}
 	}
 	cmds := map[string]bool{}
 	for _, c := range p.DeviceCommands {
@@ -241,6 +280,9 @@ func checkProfileStructure(p Profile) []string {
 		if !validReadWrite[c.ReadWrite] {
 			out = append(out, fmt.Sprintf("deviceCommand %q has invalid readWrite %q", c.Name, c.ReadWrite))
 		}
+		if len(c.ResourceOperations) == 0 {
+			out = append(out, fmt.Sprintf("deviceCommand %q has no resourceOperations", c.Name))
+		}
 		for _, op := range c.ResourceOperations {
 			if !res[op.DeviceResource] {
 				out = append(out, fmt.Sprintf("deviceCommand %q references unknown deviceResource %q", c.Name, op.DeviceResource))
@@ -250,18 +292,108 @@ func checkProfileStructure(p Profile) []string {
 	return out
 }
 
-func profileHasSource(p Profile, source string) bool {
+func checkAutoEventSource(p Profile, source string) string {
+	resRW := make(map[string]string, len(p.DeviceResources))
 	for _, r := range p.DeviceResources {
+		resRW[r.Name] = r.Properties.ReadWrite
 		if r.Name == source {
-			return true
+			if r.Properties.ReadWrite != "R" {
+				return fmt.Sprintf("autoEvent sourceName %q is a resource with readWrite %q (autoEvents must only read)", source, r.Properties.ReadWrite)
+			}
+			return ""
 		}
 	}
 	for _, c := range p.DeviceCommands {
-		if c.Name == source {
-			return true
+		if c.Name != source {
+			continue
+		}
+		if c.ReadWrite != "R" {
+			return fmt.Sprintf("autoEvent sourceName %q is a command with readWrite %q (autoEvents must only read)", source, c.ReadWrite)
+		}
+		for _, op := range c.ResourceOperations {
+			if rw := resRW[op.DeviceResource]; rw != "" && rw != "R" {
+				return fmt.Sprintf("autoEvent sourceName %q includes writable resource %q (readWrite %q; autoEvents must only read)", source, op.DeviceResource, rw)
+			}
+		}
+		return ""
+	}
+	return fmt.Sprintf("autoEvent sourceName %q not found in profile %q", source, p.Name)
+}
+
+func protoString(props map[string]any, key string) string {
+	v, ok := props[key]
+	if !ok || v == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprintf("%v", v))
+}
+
+func protoInt(props map[string]any, key string) (int, bool, error) {
+	s := protoString(props, key)
+	if s == "" {
+		return 0, false, nil
+	}
+	n, err := strconv.Atoi(s)
+	return n, true, err
+}
+
+func checkDeviceProtocols(d DeviceSpec) []string {
+	var out []string
+	switch d.ServiceName {
+	case "device-ascii-stream":
+		props, ok := d.Protocols["ascii-tcp"]
+		if !ok {
+			return []string{`missing "ascii-tcp" protocol properties`}
+		}
+		if protoString(props, "Host") == "" {
+			out = append(out, `ascii-tcp missing required "Host"`)
+		}
+		if port, set, err := protoInt(props, "Port"); !set || err != nil || port <= 0 || port > 65535 {
+			out = append(out, fmt.Sprintf("ascii-tcp Port %q must be an integer 1-65535", protoString(props, "Port")))
+		}
+		if term := strings.ToUpper(protoString(props, "Terminator")); term != "" {
+			switch term {
+			case "CRLF", "LF", "CR", "SEMICOLON_FF":
+			default:
+				out = append(out, fmt.Sprintf("ascii-tcp Terminator %q must be CRLF, LF, CR, or SEMICOLON_FF", term))
+			}
+		}
+		if ms, set, err := protoInt(props, "TimeoutMs"); set && (err != nil || ms <= 0) {
+			out = append(out, fmt.Sprintf("ascii-tcp TimeoutMs %q must be a positive integer", protoString(props, "TimeoutMs")))
+		}
+	case "device-ethernetip":
+		props, ok := d.Protocols["ethernetip"]
+		if !ok {
+			return []string{`missing "ethernetip" protocol properties`}
+		}
+		if protoString(props, "Host") == "" {
+			out = append(out, `ethernetip missing required "Host"`)
+		}
+		if port, set, err := protoInt(props, "Port"); set && (err != nil || port <= 0 || port > 65535) {
+			out = append(out, fmt.Sprintf("ethernetip Port %q must be an integer 1-65535", protoString(props, "Port")))
+		}
+		if slot, set, err := protoInt(props, "Slot"); set && (err != nil || slot < 0 || slot > 255) {
+			out = append(out, fmt.Sprintf("ethernetip Slot %q must be an integer 0-255", protoString(props, "Slot")))
+		}
+		if ms, set, err := protoInt(props, "TimeoutMs"); set && (err != nil || ms <= 0) {
+			out = append(out, fmt.Sprintf("ethernetip TimeoutMs %q must be a positive integer", protoString(props, "TimeoutMs")))
+		}
+	case "device-modbus":
+		tcp, hasTCP := d.Protocols["modbus-tcp"]
+		_, hasRTU := d.Protocols["modbus-rtu"]
+		if !hasTCP && !hasRTU {
+			return []string{`missing "modbus-tcp" or "modbus-rtu" protocol properties`}
+		}
+		if hasTCP {
+			if protoString(tcp, "Address") == "" {
+				out = append(out, `modbus-tcp missing required "Address"`)
+			}
+			if port, set, err := protoInt(tcp, "Port"); set && (err != nil || port <= 0 || port > 65535) {
+				out = append(out, fmt.Sprintf("modbus-tcp Port %q must be an integer 1-65535", protoString(tcp, "Port")))
+			}
 		}
 	}
-	return false
+	return out
 }
 
 func checkOTAddresses(d DeviceSpec, nets []netip.Prefix) []string {
@@ -334,19 +466,31 @@ func checkModbusAttrs(r profileResource) []string {
 	if addr == "" {
 		out = append(out, "missing attribute startingAddress")
 	} else {
-		reg := strings.SplitN(addr, ".", 2)[0] // "N.B" selects bit B of register N
-		if n, err := strconv.ParseUint(reg, 10, 16); err != nil || n > 65535 {
+		parts := strings.SplitN(addr, ".", 2) // "N.B" selects bit B (0-15) of register N
+		if n, err := strconv.ParseUint(parts[0], 10, 16); err != nil || n > 65535 {
 			out = append(out, fmt.Sprintf("startingAddress %q is not a register number 0-65535", addr))
+		} else if len(parts) == 2 {
+			if b, err := strconv.ParseUint(parts[1], 10, 8); err != nil || b > 15 {
+				out = append(out, fmt.Sprintf("startingAddress %q has invalid bit index %q (must be 0-15)", addr, parts[1]))
+			}
 		}
 	}
 	return out
 }
 
+var eipValueTypes = map[string]bool{
+	"Bool": true, "Int16": true, "Int32": true, "Float32": true,
+}
+
 func checkEtherNetIPAttrs(r profileResource) []string {
+	var out []string
 	if attrString(r, "tagName") == "" {
-		return []string{"missing attribute tagName"}
+		out = append(out, "missing attribute tagName")
 	}
-	return nil
+	if r.Properties.ValueType != "" && !eipValueTypes[r.Properties.ValueType] {
+		out = append(out, fmt.Sprintf("unsupported EtherNet/IP valueType %q (supported: Bool, Int16, Int32, Float32)", r.Properties.ValueType))
+	}
+	return out
 }
 
 func checkASCIIAttrs(r profileResource) []string {
@@ -356,18 +500,20 @@ func checkASCIIAttrs(r profileResource) []string {
 		if attrString(r, "readCommand") == "" {
 			out = append(out, "readable resource missing attribute readCommand")
 		}
-		if re := attrString(r, "readRegex"); re == "" {
-			out = append(out, "readable resource missing attribute readRegex")
-		} else if _, err := regexp.Compile(re); err != nil {
-			out = append(out, fmt.Sprintf("readRegex does not compile: %v", err))
+		if re := attrString(r, "readRegex"); re != "" {
+			if _, err := regexp.Compile(re); err != nil {
+				out = append(out, fmt.Sprintf("readRegex does not compile: %v", err))
+			}
 		}
 	}
 	if isWritable(rw) {
 		tpl := attrString(r, "writeTemplate")
 		if tpl == "" {
 			out = append(out, "writable resource missing attribute writeTemplate")
-		} else if !strings.Contains(tpl, "{value}") {
-			out = append(out, "writeTemplate has no {value} placeholder")
+		} else if strings.Contains(tpl, "{{") {
+			if _, err := template.New("write").Option("missingkey=error").Parse(tpl); err != nil {
+				out = append(out, fmt.Sprintf("writeTemplate does not parse: %v", err))
+			}
 		}
 		if ack := attrString(r, "writeAckRegex"); ack != "" {
 			if _, err := regexp.Compile(ack); err != nil {

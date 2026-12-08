@@ -54,6 +54,18 @@ type mockMKS937A struct {
 	hwResetCount   int
 }
 
+func (m *mockMKS937A) count(cmd string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cmdCounts[cmd]
+}
+
+func (m *mockMKS937A) resets() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.hwResetCount
+}
+
 func newMockMKS937A() *mockMKS937A {
 	return &mockMKS937A{
 		pressures:      [5]string{"1.2E-05", "  .5E-03", "HV_OFF!", "NOGAUGE!", "1.0E+02"},
@@ -407,8 +419,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 			t.Fatalf("AllPressures[%d] = %q, want %q", i, got, w)
 		}
 	}
-	if mks.cmdCounts["PZ"] != 1 {
-		t.Fatalf("expected 1 PZ wire command for AllPressures, got %d", mks.cmdCounts["PZ"])
+	if mks.count("PZ") != 1 {
+		t.Fatalf("expected 1 PZ wire command for AllPressures, got %d", mks.count("PZ"))
 	}
 
 	combos := readCmd("CombinationPressures")
@@ -426,8 +438,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 			t.Fatalf("Relay%dStatus = %v, want %v", i+1, got, w)
 		}
 	}
-	if mks.cmdCounts["RELAYS"] != 1 {
-		t.Fatalf("expected 1 RELAYS wire command, got %d", mks.cmdCounts["RELAYS"])
+	if mks.count("RELAYS") != 1 {
+		t.Fatalf("expected 1 RELAYS wire command, got %d", mks.count("RELAYS"))
 	}
 
 	_ = readCmd("RelaySetpoints")
@@ -439,8 +451,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 	if v, _ := degas[1].StringValue(); v != "X" {
 		t.Fatalf("DegasCh2Status = %q, want X", v)
 	}
-	if mks.cmdCounts["DEGAS"] != 1 {
-		t.Fatalf("expected 1 DEGAS wire command, got %d", mks.cmdCounts["DEGAS"])
+	if mks.count("DEGAS") != 1 {
+		t.Fatalf("expected 1 DEGAS wire command, got %d", mks.count("DEGAS"))
 	}
 
 	atmSt := readCmd("AtmCalibrationStatus")
@@ -450,8 +462,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 			t.Fatalf("AtmCalCh%dStatus = %q, want %q", i+2, got, w)
 		}
 	}
-	if mks.cmdCounts["ATM"] != 1 {
-		t.Fatalf("expected 1 ATM wire command, got %d", mks.cmdCounts["ATM"])
+	if mks.count("ATM") != 1 {
+		t.Fatalf("expected 1 ATM wire command, got %d", mks.count("ATM"))
 	}
 
 	zeroSt := readCmd("ZeroCalibrationStatus")
@@ -461,8 +473,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 			t.Fatalf("ZeroCalCh%dStatus = %q, want %q", i+2, got, w)
 		}
 	}
-	if mks.cmdCounts["ZERO"] != 1 {
-		t.Fatalf("expected 1 ZERO wire command, got %d", mks.cmdCounts["ZERO"])
+	if mks.count("ZERO") != 1 {
+		t.Fatalf("expected 1 ZERO wire command, got %d", mks.count("ZERO"))
 	}
 
 	// Test GAUGES with "ga" prefix (manual p.28) AND without "ga" prefix (EPICS .proto).
@@ -476,8 +488,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 	if g2, _ := gauges[2].StringValue(); g2 != "Cv" {
 		t.Fatalf("GaugeSlotB = %q, want Cv", g2)
 	}
-	if mks.cmdCounts["GAUGES"] != 1 {
-		t.Fatalf("expected 1 GAUGES wire command, got %d", mks.cmdCounts["GAUGES"])
+	if mks.count("GAUGES") != 1 {
+		t.Fatalf("expected 1 GAUGES wire command, got %d", mks.count("GAUGES"))
 	}
 	mks.mu.Lock()
 	mks.gaugesResp = "HcP1Nc" // no "ga" prefix
@@ -497,8 +509,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 	if v1, _ := vers[1].StringValue(); v1 != "1.05" {
 		t.Fatalf("CommModuleVersion = %q, want 1.05", v1)
 	}
-	if mks.cmdCounts["VER"] != 1 {
-		t.Fatalf("expected 1 VER wire command, got %d", mks.cmdCounts["VER"])
+	if mks.count("VER") != 1 {
+		t.Fatalf("expected 1 VER wire command, got %d", mks.count("VER"))
 	}
 
 	cfg := readCmd("ControllerConfig")
@@ -541,8 +553,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 	if err := drv.HandleWriteCommands("mks-01", protocols, []dsModels.CommandRequest{reqFor("ColdCathode1Power")}, []*dsModels.CommandValue{ccTrue}); err == nil || !strings.Contains(err.Error(), "AGAIN") {
 		t.Fatalf("first ECC1 expected AGAIN error, got: %v", err)
 	}
-	if mks.cmdCounts["ECC1"] != 1 {
-		t.Fatalf("driver must not auto-retry ECC1 on AGAIN: count=%d, want 1", mks.cmdCounts["ECC1"])
+	if mks.count("ECC1") != 1 {
+		t.Fatalf("driver must not auto-retry ECC1 on AGAIN: count=%d, want 1", mks.count("ECC1"))
 	}
 	if err := drv.HandleWriteCommands("mks-01", protocols, []dsModels.CommandRequest{reqFor("ColdCathode1Power")}, []*dsModels.CommandValue{ccTrue}); err != nil {
 		t.Fatalf("second ECC1 should succeed on PENDING: %v", err)
@@ -592,8 +604,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 	if err := drv.HandleWriteCommands("mks-01", protocols, []dsModels.CommandRequest{reqFor("Relay1Setpoint")}, []*dsModels.CommandValue{zeroCV}); err != nil {
 		t.Fatalf("disable Relay1Setpoint with 0 failed: %v", err)
 	}
-	if mks.cmdCounts["RLY1=0"] != 1 {
-		t.Fatalf("expected RLY1=0 command when writing 0, got counts=%v", mks.cmdCounts["RLY1=0"])
+	if mks.count("RLY1=0") != 1 {
+		t.Fatalf("expected RLY1=0 command when writing 0, got counts=%v", mks.count("RLY1=0"))
 	}
 
 	// Verify calibration factory write ("F" -> "OK") and security lock enable/disable round-trip
@@ -601,8 +613,8 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 	if err := drv.HandleWriteCommands("mks-01", protocols, []dsModels.CommandRequest{reqFor("Channel2AtmCalibration")}, []*dsModels.CommandValue{fCal}); err != nil {
 		t.Fatalf("ATM2=F failed: %v", err)
 	}
-	if mks.hwResetCount != 1 {
-		t.Fatalf("expected HWRESET to be sent once, got %d", mks.hwResetCount)
+	if mks.resets() != 1 {
+		t.Fatalf("expected HWRESET to be sent once, got %d", mks.resets())
 	}
 
 	// Entire suite (including AGAIN error!) must have stayed on ONE single persistent TCP connection!

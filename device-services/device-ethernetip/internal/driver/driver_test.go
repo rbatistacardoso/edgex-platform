@@ -1,8 +1,11 @@
 package driver
 
 import (
+	"errors"
+	"io"
 	"math"
 	"net"
+	"sync"
 	"testing"
 
 	"github.com/danomagnum/gologix"
@@ -128,13 +131,149 @@ func TestReadAndWriteCommands(t *testing.T) {
 
 func TestValidateDeviceErrors(t *testing.T) {
 	drv := NewDriver()
-	err := drv.ValidateDevice(models.Device{
-		Name: "bad",
-		Protocols: map[string]models.ProtocolProperties{
-			"ethernetip": {"Port": "44818"},
-		},
-	})
-	if err == nil {
-		t.Fatal("expected error for missing Host")
+	cases := []struct {
+		name  string
+		props models.ProtocolProperties
+	}{
+		{"missing host", models.ProtocolProperties{"Port": "44818"}},
+		{"slot > 255", models.ProtocolProperties{"Host": "127.0.0.1", "Slot": "256"}},
+		{"negative slot", models.ProtocolProperties{"Host": "127.0.0.1", "Slot": "-1"}},
+		{"fractional port", models.ProtocolProperties{"Host": "127.0.0.1", "Port": float64(44818.5)}},
+	}
+	for _, tc := range cases {
+		if err := drv.ValidateDevice(models.Device{
+			Name:      "bad",
+			Protocols: map[string]models.ProtocolProperties{"ethernetip": tc.props},
+		}); err == nil {
+			t.Errorf("expected error for %s", tc.name)
+		}
+	}
+
+	if _, err := extractTagName(dsModels.CommandRequest{
+		DeviceResourceName: "NullTag",
+		Attributes:         map[string]any{"tagName": nil},
+	}); err == nil {
+		t.Error("expected error for nil tagName")
+	}
+
+	nanCV, _ := dsModels.NewCommandValue("Speed", common.ValueTypeFloat32, float32(math.NaN()))
+	if _, err := extractTypedParam(common.ValueTypeFloat32, nanCV); err == nil {
+		t.Error("expected error for NaN Float32 write")
+	}
+}
+
+func TestUpdateDevicePreservesUnchangedClient(t *testing.T) {
+	drv := NewDriver()
+	protocols := map[string]models.ProtocolProperties{
+		"ethernetip": {"Host": "127.0.0.1", "Port": "44818", "Slot": "0", "TimeoutMs": "1000"},
+	}
+	if err := drv.AddDevice("plc-keep", protocols, models.Unlocked); err != nil {
+		t.Fatalf("AddDevice: %v", err)
+	}
+	drv.mu.Lock()
+	first := drv.clients["plc-keep"]
+	drv.mu.Unlock()
+
+	if err := drv.UpdateDevice("plc-keep", protocols, models.Unlocked); err != nil {
+		t.Fatalf("UpdateDevice: %v", err)
+	}
+	drv.mu.Lock()
+	second := drv.clients["plc-keep"]
+	drv.mu.Unlock()
+	if first != second {
+		t.Fatal("UpdateDevice with unchanged config must preserve existing client")
+	}
+
+	if err := drv.UpdateDevice("plc-keep", protocols, models.Locked); err != nil {
+		t.Fatalf("UpdateDevice(LOCKED): %v", err)
+	}
+	drv.mu.Lock()
+	_, exists := drv.clients["plc-keep"]
+	drv.mu.Unlock()
+	if exists {
+		t.Fatal("locking device must remove its client")
+	}
+}
+
+func TestShouldKeepSessionAndCIPRecovery(t *testing.T) {
+	// Unit-test shouldKeepSession classification directly (note: gologix's mock server closes the
+	// TCP socket on unknown tags rather than replying with a CIP status frame, whereas real PLCs
+	// return CIP status codes on an open session).
+	if !shouldKeepSession(nil, validationError{errors.New("bad value")}) {
+		t.Error("validationError must keep session")
+	}
+	if shouldKeepSession(nil, io.EOF) {
+		t.Error("nil/disconnected client must not keep session")
+	}
+
+	host, port, _ := startMockPLC(t)
+	drv := NewDriver()
+	_ = drv.Initialize(nil)
+	t.Cleanup(func() { _ = drv.Stop(true) })
+
+	protocols := map[string]models.ProtocolProperties{
+		"ethernetip": {"Host": host, "Port": port, "Slot": "0", "TimeoutMs": "2000"},
+	}
+	goodReq := []dsModels.CommandRequest{
+		{DeviceResourceName: "MotorSpeed", Type: common.ValueTypeFloat32, Attributes: map[string]any{"tagName": "Motor_Speed"}},
+	}
+	if _, err := drv.HandleReadCommands("plc-cip", protocols, goodReq); err != nil {
+		t.Fatalf("initial read failed: %v", err)
+	}
+	drv.mu.Lock()
+	dc := drv.clients["plc-cip"]
+	drv.mu.Unlock()
+	dc.mu.Lock()
+	liveClient := dc.client
+	dc.mu.Unlock()
+
+	if !shouldKeepSession(liveClient, gologix.CIPStatusError{Status: gologix.CIPStatus_PathDestinationUnknown}) {
+		t.Error("CIPStatus_PathDestinationUnknown on live session should keep session")
+	}
+	if !shouldKeepSession(liveClient, errors.New("read of Missing returned status PathSegmentError")) {
+		t.Error("PathSegmentError string on live session should keep session")
+	}
+	if shouldKeepSession(liveClient, gologix.CIPStatusError{Status: gologix.CIPStatus_ConnectionLost}) {
+		t.Error("CIPStatus_ConnectionLost must drop session")
+	}
+	if shouldKeepSession(liveClient, io.EOF) {
+		t.Error("io.EOF must drop session")
+	}
+
+	// Reading an unknown tag on mock server drops the socket; the next valid read must transparently reconnect.
+	badTagReq := []dsModels.CommandRequest{
+		{DeviceResourceName: "Missing", Type: common.ValueTypeFloat32, Attributes: map[string]any{"tagName": "No_Such_Tag"}},
+	}
+	if _, err := drv.HandleReadCommands("plc-cip", protocols, badTagReq); err == nil {
+		t.Fatal("expected error reading nonexistent tag")
+	}
+	if _, err := drv.HandleReadCommands("plc-cip", protocols, goodReq); err != nil {
+		t.Fatalf("expected transparent reconnect after server error, got: %v", err)
+	}
+
+	// Unsupported valueType fails fast before touching the PLC.
+	badTypeReq := []dsModels.CommandRequest{
+		{DeviceResourceName: "BadType", Type: common.ValueTypeFloat64, Attributes: map[string]any{"tagName": "Motor_Speed"}},
+	}
+	if _, err := drv.HandleReadCommands("plc-cip", protocols, badTypeReq); err == nil {
+		t.Fatal("expected error for unsupported Float64 valueType")
+	}
+
+	// Concurrent reads share the single session safely under -race.
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := drv.HandleReadCommands("plc-cip", protocols, goodReq); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent read failed: %v", err)
 	}
 }

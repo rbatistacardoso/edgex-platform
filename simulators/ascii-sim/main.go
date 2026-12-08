@@ -2,12 +2,19 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"time"
+)
+
+const (
+	maxSimLineBytes = 4096
+	simConnTimeout  = 60 * time.Second
 )
 
 type instrumentState struct {
@@ -44,11 +51,30 @@ func (s *instrumentState) handle(cmd string) string {
 	}
 }
 
+func readBoundedLine(r *bufio.Reader) (string, error) {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(buf)+len(chunk) > maxSimLineBytes {
+			return "", fmt.Errorf("line exceeds %d bytes", maxSimLineBytes)
+		}
+		buf = append(buf, chunk...)
+		if err == nil {
+			return string(buf), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return "", err
+	}
+}
+
 func serveConn(conn net.Conn, st *instrumentState) {
 	defer conn.Close()
 	r := bufio.NewReader(conn)
 	for {
-		line, err := r.ReadString('\n')
+		_ = conn.SetDeadline(time.Now().Add(simConnTimeout))
+		line, err := readBoundedLine(r)
 		if err != nil {
 			return
 		}
@@ -81,6 +107,7 @@ func main() {
 		conn, err := ln.Accept()
 		if err != nil {
 			log.Printf("accept error: %v", err)
+			time.Sleep(100 * time.Millisecond)
 			continue
 		}
 		go serveConn(conn, st)

@@ -13,17 +13,18 @@ test:
 	cd device-services/device-ascii-stream && go test -race -v ./...
 	cd config-sync && go test -v ./...
 	cd app-services/app-timescale-export && go test -v ./...
+	cd simulators/ascii-sim && go test -v ./...
 	cd simulators/modbus-sim && go test -v ./...
 
 up:
-	$(COMPOSE) --profile local-broker up -d --build
+	$(COMPOSE) --profile local-broker --profile sync up -d --build
 
 up-remote:
 	@test -n "$(MQTT_EXPORT_BROKER)" || { echo "Set MQTT_EXPORT_BROKER"; exit 1; }
-	MQTT_BROKER_ADDRESS="$(MQTT_EXPORT_BROKER)" $(COMPOSE) up -d --build
+	MQTT_BROKER_ADDRESS="$(MQTT_EXPORT_BROKER)" $(COMPOSE) --profile sync up -d --build
 
 down:
-	$(COMPOSE) --profile local-broker down -v
+	$(COMPOSE) --profile local-broker --profile sync --profile timescale --profile rules down -v
 
 smoke:
 	./scripts/smoke_test.sh

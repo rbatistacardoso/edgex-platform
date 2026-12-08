@@ -1,0 +1,47 @@
+# Static app-timescale-export configuration, identical on every gateway (mounted over the image's
+# /res/configuration.yaml). The service runs only when COMPOSE_PROFILES includes "timescale" (fleet.env).
+# Site identity (plant, area, ipc columns) comes from the gateway's site.env through compose.yaml.
+# Credentials are not kept here: see README "Configure where readings go".
+Writable:
+  LogLevel: "INFO"
+  # EdgeX store-and-forward (docs/DADOS.md): a failed write is kept in the gateway's EdgeX database
+  # and retried every RetryInterval. MaxRetryCount 0 = retry until it succeeds; N = drop after N retries.
+  StoreAndForward:
+    Enabled: true
+    RetryInterval: "30s"
+    MaxRetryCount: 0
+  InsecureSecrets:
+    timescale:
+      SecretName: "timescale"
+      SecretData:
+        username: ""
+        password: ""
+
+TimescaleExport:
+  Host: "TIMESCALE_HOST"        # TODO.md: database address
+  Port: "5432"
+  Database: "TIMESCALE_DATABASE" # TODO.md: database name
+  SSLMode: "require"
+  SecretName: "timescale"
+  ConnectTimeout: "5s"
+  # One INSERT per reading; $1..$N are filled, in order, by the fields in Columns.
+  # Fields: time, plant, area, ipc, device, profile, source, resource, value_type,
+  #         value_text, value_number, value_bool, units, event_id, reading_id, tags
+  # Example table: edgex-platform/app-services/app-timescale-export/schema.sql
+  InsertSQL: >-
+    INSERT INTO edgex_readings
+    (time, plant, area, ipc, device, profile, resource, value_type, value_number, value_bool, value_text, units)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  Columns: "time, plant, area, ipc, device, profile, resource, value_type, value_number, value_bool, value_text, units"
+  # Optional comma-separated filters; empty = every device / resource the bus carries.
+  DeviceNames: ""
+  ResourceNames: ""
+
+Service:
+  Host: "edgex-app-timescale-export"
+  Port: 59741
+  StartupMsg: "app-timescale-export has started"
+
+MessageBus:
+  Optional:
+    ClientId: "app-timescale-export"

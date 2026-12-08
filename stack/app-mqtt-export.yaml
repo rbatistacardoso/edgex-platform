@@ -1,12 +1,12 @@
-# Static part of the app-mqtt-export configuration shipped with the stack.
-# Per-gateway values (broker, topic root, client id, store-and-forward policy) are
-# injected by environment overrides in compose.yaml; the placeholders below are never used.
+# Static app-mqtt-export configuration, identical on every gateway.
+# Site-specific values (Topic, ClientId) are injected by compose.yaml as EdgeX
+# environment overrides built from the gateway's site.env, so this file has no templating.
 Writable:
   LogLevel: "INFO"
   StoreAndForward:
     Enabled: true
-    RetryInterval: "set-by-env"
-    MaxRetryCount: 0
+    RetryInterval: "30s"
+    MaxRetryCount: 100
   Pipeline:
     ExecutionOrder: "Transform, MQTTExport"
     Functions:
@@ -15,10 +15,10 @@ Writable:
           Type: "json"
       MQTTExport:
         Parameters:
-          BrokerAddress: "set-by-env"
-          Topic: "set-by-env"
+          BrokerAddress: "ssl://mqtt.corp.local:8883"
+          Topic: "overridden-by-compose/{profilename}/{devicename}"
           SecretName: ""
-          ClientId: "set-by-env"
+          ClientId: "overridden-by-compose"
           QOS: "1"
           AutoReconnect: "true"
           MaxReconnectInterval: ""
@@ -36,6 +36,15 @@ Writable:
           PreConnect: "true"
           PreConnectRetryCount: ""
           PreConnectRetryInterval: ""
+  InsecureSecrets:
+    mqtt:
+      SecretName: "mqtt"
+      SecretData:
+        username: ""
+        password: ""
+        cacert: ""
+        clientcert: ""
+        clientkey: ""
 
 Service:
   Host: "edgex-app-mqtt-export"

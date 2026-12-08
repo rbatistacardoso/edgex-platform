@@ -1,16 +1,19 @@
-# Release manifest of the edge stack. Read by edgex-fleet (lint + deploy).
+# Release manifest of the edge stack shared with edgex-fleet-config.
 # One version identifies everything that runs on a gateway:
 #   - custom images ${registry}/<name>:${version}
 #   - the upstream EdgeX images pinned in compose.yaml
-#   - compose.yaml and config/ in this folder
-version: "2.0.0"
+#   - compose.yaml and default service configuration files in this folder
+version: "1.0.0"
 registry: "registry.local/edgex"
 edgex_version: "4.0.2"
 
-# Device services this stack ships. Convention (checked by the fleet lint):
-# compose service name == compose profile == EdgeX serviceName, container_name == edgex-<name>.
-# A gateway only runs the ones its devices.yaml references (COMPOSE_PROFILES).
+# Device services this stack ships (enforced via ALLOWED_SERVICES in edgex-config-sync).
 device_services:
   - device-modbus
   - device-ethernetip
   - device-ascii-stream
+
+# Optional services switched on via COMPOSE_PROFILES in edgex-fleet-config/fleet.env.
+optional_profiles:
+  - timescale
+  - rules

@@ -1,8 +1,8 @@
-# EdgeX edge stack: the ONLY production topology. Released as a whole (see manifest.yaml).
-# Per-gateway values come from .env (interface documented in gateway.env.example).
-# Local development layers dev/compose.override.yaml on top of this file.
+# EdgeX v4 edge stack: shared production topology between edgex-platform/stack/ and edgex-fleet-config/.
+# Per-gateway values come from .env (fleet.env + sites/<plant>/<area>/<ipc>/site.env; see stack/gateway.env.example).
+# Local development in edgex-platform layers dev/compose.override.yaml on top of this file.
 #
-# Rules (enforced by the edgex-fleet lint on import):
+# Guardrails (enforced by edgex-fleet-config/scripts/lint_fleet.py):
 #   - host ports only on 127.0.0.1; postgres and mqtt-broker never publish ports
 #   - no build:, privileged, network_mode: host, cap_add, docker.sock, :latest, ../
 name: edgex-gateway
@@ -18,10 +18,6 @@ x-device-env: &device-env
   EDGEX_SECURITY_SECRET_STORE: "false"
   DEVICE_PROFILESDIR: ""
   DEVICE_DEVICESDIR: ""
-  CLIENTS_CORE_DATA_HOST: edgex-core-data
-  CLIENTS_CORE_METADATA_HOST: edgex-core-metadata
-  REGISTRY_HOST: edgex-core-keeper
-  MESSAGEBUS_HOST: edgex-mqtt-broker
 
 services:
   postgres:
@@ -92,6 +88,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      core-common-config-bootstrapper:
+        condition: service_completed_successfully
       core-keeper:
         condition: service_started
     environment:
@@ -110,7 +108,7 @@ services:
       postgres:
         condition: service_healthy
       core-common-config-bootstrapper:
-        condition: service_started
+        condition: service_completed_successfully
       core-keeper:
         condition: service_started
     environment:
@@ -127,7 +125,7 @@ services:
       postgres:
         condition: service_healthy
       core-common-config-bootstrapper:
-        condition: service_started
+        condition: service_completed_successfully
       core-keeper:
         condition: service_started
       core-metadata:
@@ -139,63 +137,84 @@ services:
     ports:
       - "127.0.0.1:59882:59882"
 
-  # ---- device services: one compose profile each; a gateway runs only what it uses ----
+  # ---- device services ----
 
   device-modbus:
     <<: *edgex-common
     image: edgexfoundry/device-modbus:4.0.2
     container_name: edgex-device-modbus
     hostname: edgex-device-modbus
+    # -o: overwrite this service's configuration in core-keeper from the image at every start.
     command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890", "-o"]
-    profiles: [device-modbus]
-    depends_on: [core-common-config-bootstrapper, core-metadata, core-data]
+    depends_on:
+      core-common-config-bootstrapper:
+        condition: service_completed_successfully
+      core-metadata:
+        condition: service_started
+      core-data:
+        condition: service_started
     environment:
       <<: *device-env
       SERVICE_HOST: edgex-device-modbus
 
   device-ethernetip:
     <<: *edgex-common
-    image: ${REGISTRY:?}/device-ethernetip:${STACK_VERSION:?}
+    image: ${REGISTRY:?REGISTRY not set}/device-ethernetip:${STACK_VERSION:?STACK_VERSION not set}
     container_name: edgex-device-ethernetip
     hostname: edgex-device-ethernetip
-    profiles: [device-ethernetip]
     command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890", "-o"]
-    depends_on: [core-common-config-bootstrapper, core-metadata, core-data]
+    depends_on:
+      core-common-config-bootstrapper:
+        condition: service_completed_successfully
+      core-metadata:
+        condition: service_started
+      core-data:
+        condition: service_started
     environment:
       <<: *device-env
       SERVICE_HOST: edgex-device-ethernetip
 
   device-ascii-stream:
     <<: *edgex-common
-    image: ${REGISTRY:?}/device-ascii-stream:${STACK_VERSION:?}
+    image: ${REGISTRY:?REGISTRY not set}/device-ascii-stream:${STACK_VERSION:?STACK_VERSION not set}
     container_name: edgex-device-ascii-stream
     hostname: edgex-device-ascii-stream
-    profiles: [device-ascii-stream]
     command: ["--registry", "-cp=keeper.http://edgex-core-keeper:59890", "-o"]
-    depends_on: [core-common-config-bootstrapper, core-metadata, core-data]
+    depends_on:
+      core-common-config-bootstrapper:
+        condition: service_completed_successfully
+      core-metadata:
+        condition: service_started
+      core-data:
+        condition: service_started
     environment:
       <<: *device-env
       SERVICE_HOST: edgex-device-ascii-stream
 
-  # ---- one-shot reconciler: profiles + devices come from the fleet repo ----
+  # ---- one-shot reconciler: run synchronously via `--profile sync run --rm --no-deps edgex-config-sync` ----
 
   edgex-config-sync:
     <<: *edgex-common
-    image: ${REGISTRY:?}/edgex-config-sync:${STACK_VERSION:?}
+    profiles: ["sync"]
+    image: ${REGISTRY:?REGISTRY not set}/edgex-config-sync:${STACK_VERSION:?STACK_VERSION not set}
     container_name: edgex-config-sync
     restart: "no"
-    # Waits for core-metadata and for each referenced device service through the API,
-    # so it does not depend_on drivers (which are optional per gateway).
-    depends_on: [core-metadata]
+    depends_on:
+      - core-metadata
+      - device-modbus
+      - device-ethernetip
+      - device-ascii-stream
     environment:
       CORE_METADATA_URL: http://edgex-core-metadata:59881
       PROFILES_DIR: /profiles
       DEVICES_FILE: /config/devices.yaml
       WAIT_TIMEOUT_SECONDS: "120"
-      ALLOWED_SERVICES: ${COMPOSE_PROFILES:?}
+      ALLOWED_SERVICES: device-modbus,device-ethernetip,device-ascii-stream
     volumes:
       - ./devices.yaml:/config/devices.yaml:ro
       - ./profiles:/profiles:ro
+
+  # ---- exporters and optional services ----
 
   app-mqtt-export:
     <<: *edgex-common
@@ -203,22 +222,77 @@ services:
     container_name: edgex-app-mqtt-export
     hostname: edgex-app-mqtt-export
     command: ["-cp=keeper.http://edgex-core-keeper:59890", "--registry", "-o"]
-    depends_on: [core-common-config-bootstrapper, core-data]
+    depends_on:
+      core-common-config-bootstrapper:
+        condition: service_completed_successfully
+      core-data:
+        condition: service_started
     environment:
       EDGEX_PROFILE: mqtt-export
       EDGEX_SECURITY_SECRET_STORE: "false"
       SERVICE_HOST: edgex-app-mqtt-export
-      CLIENTS_CORE_DATA_HOST: edgex-core-data
-      CLIENTS_CORE_METADATA_HOST: edgex-core-metadata
-      REGISTRY_HOST: edgex-core-keeper
-      MESSAGEBUS_HOST: edgex-mqtt-broker
-      WRITABLE_PIPELINE_FUNCTIONS_MQTTEXPORT_PARAMETERS_BROKERADDRESS: ${MQTT_BROKER_ADDRESS:?}
-      WRITABLE_PIPELINE_FUNCTIONS_MQTTEXPORT_PARAMETERS_TOPIC: ${MQTT_TOPIC_ROOT:?}/{profilename}/{devicename}
-      WRITABLE_PIPELINE_FUNCTIONS_MQTTEXPORT_PARAMETERS_CLIENTID: edgex-${GATEWAY_ID:?}
-      WRITABLE_STOREANDFORWARD_RETRYINTERVAL: ${SAF_RETRY_INTERVAL:?}
-      WRITABLE_STOREANDFORWARD_MAXRETRYCOUNT: ${SAF_MAX_RETRY_COUNT:?}
+      # Site identity from site.env (via .env). `:?` makes compose refuse to start if it is missing.
+      WRITABLE_PIPELINE_FUNCTIONS_MQTTEXPORT_PARAMETERS_TOPIC: "${SITE_PLANT:?SITE_PLANT not set}/${SITE_AREA:?SITE_AREA not set}/${SITE_IPC:?SITE_IPC not set}/{profilename}/{devicename}"
+      WRITABLE_PIPELINE_FUNCTIONS_MQTTEXPORT_PARAMETERS_CLIENTID: "edgex-${SITE_PLANT:?}-${SITE_AREA:?}-${SITE_IPC:?}"
     volumes:
-      - ./config/app-mqtt-export.yaml:/res/mqtt-export/configuration.yaml:ro
+      - ./app-mqtt-export.yaml:/res/mqtt-export/configuration.yaml:ro
+
+  # Optional services: they run only when COMPOSE_PROFILES (fleet.env) lists their profile.
+
+  app-timescale-export:
+    <<: *edgex-common
+    profiles: ["timescale"]
+    image: ${REGISTRY:?REGISTRY not set}/app-timescale-export:${STACK_VERSION:?STACK_VERSION not set}
+    container_name: edgex-app-timescale-export
+    hostname: edgex-app-timescale-export
+    # -o: overwrite this service's configuration in core-keeper from the mounted file at every start.
+    command: ["-cp=keeper.http://edgex-core-keeper:59890", "--registry", "-o"]
+    depends_on:
+      core-common-config-bootstrapper:
+        condition: service_completed_successfully
+      core-data:
+        condition: service_started
+    environment:
+      EDGEX_SECURITY_SECRET_STORE: "false"
+      SERVICE_HOST: edgex-app-timescale-export
+      # Site identity for the plant/area/ipc columns.
+      SITE_PLANT: "${SITE_PLANT:?SITE_PLANT not set}"
+      SITE_AREA: "${SITE_AREA:?SITE_AREA not set}"
+      SITE_IPC: "${SITE_IPC:?SITE_IPC not set}"
+    # Database credentials live only on the gateway, never in the repo (README "Configure where readings go").
+    env_file:
+      - path: ./secrets.env
+        required: false
+    volumes:
+      - ./app-timescale-export.yaml:/res/configuration.yaml:ro
+
+  rules-engine:
+    <<: *edgex-common
+    profiles: ["rules"]
+    image: lfedge/ekuiper:2.3.1-alpine
+    container_name: edgex-kuiper
+    hostname: edgex-kuiper
+    depends_on:
+      - mqtt-broker
+    environment:
+      # Reads device events straight from the internal bus (no app-rules-engine in between).
+      EDGEX__DEFAULT__TYPE: mqtt
+      EDGEX__DEFAULT__PROTOCOL: tcp
+      EDGEX__DEFAULT__SERVER: edgex-mqtt-broker
+      EDGEX__DEFAULT__PORT: "1883"
+      EDGEX__DEFAULT__TOPIC: "edgex/events/device/#"
+      EDGEX__DEFAULT__MESSAGETYPE: request
+      EDGEX__DEFAULT__OPTIONAL__CLIENTID: kuiper-rules-engine
+      KUIPER__BASIC__CONSOLELOG: "true"
+      KUIPER__BASIC__RESTPORT: "59720"
+    # rules.json is imported at every start into an empty data dir (tmpfs), so the repo is the
+    # only source of streams and rules; anything created through the REST API is lost on restart.
+    tmpfs:
+      - /kuiper/data:mode=1777
+    volumes:
+      - ./rules.json:/kuiper/data/init.json:ro
+    ports:
+      - "127.0.0.1:59720:59720"
 
 networks:
   edgex-network:

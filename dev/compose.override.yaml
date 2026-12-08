@@ -26,10 +26,15 @@ services:
       - ../dev/profiles:/profiles:ro
 
   app-mqtt-export:
+    environment:
+      WRITABLE_PIPELINE_FUNCTIONS_MQTTEXPORT_PARAMETERS_BROKERADDRESS: ${MQTT_BROKER_ADDRESS:-tcp://external-mqtt-broker:1883}
     depends_on:
       external-mqtt-broker:
         condition: service_started
         required: false
+
+  app-timescale-export:
+    build: ../app-services/app-timescale-export
 
   # ---- dev-only infrastructure ----
 

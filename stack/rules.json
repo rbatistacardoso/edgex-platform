@@ -1,0 +1,9 @@
+{
+  "streams": {
+    "edgex_events": "CREATE STREAM edgex_events () WITH (FORMAT=\"JSON\", TYPE=\"edgex\", SHARED=\"true\")"
+  },
+  "tables": {},
+  "rules": {
+    "example-ion-source-high": "{\"id\": \"example-ion-source-high\", \"name\": \"Example: ion source ReadInt0 above 1000 (log only)\", \"triggered\": false, \"sql\": \"SELECT meta(deviceName) AS device, ReadInt0 FROM edgex_events WHERE meta(deviceName) = 'NEC-IonSource-01' AND ReadInt0 > 1000\", \"actions\": [{\"log\": {}}]}"
+  }
+}

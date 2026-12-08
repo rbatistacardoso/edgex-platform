@@ -12,6 +12,25 @@ O código não sabe nada de nenhum instrumento específico. Quem diz o que fazer
 
 Para suportar um instrumento novo, basta escrever um profile novo, sem mudar o código.
 
+## O endereço do instrumento
+
+Alguns instrumentos dividem o mesmo fio com outros (RS-485) e só respondem quando a mensagem começa com o endereço deles. O MKS 937B é assim: `@002PRZ?` é "aparelho 002, me dê as pressões", e ele responde `@002ACK...`.
+
+O endereço não é do modelo, é de cada aparelho, como o IP e a porta. Por isso ele fica no **device**, e o **profile** só marca onde ele entra, com `{address}`:
+
+```mermaid
+flowchart LR
+    P["Profile (um por modelo)<br/>readCommand: @{address}PRZ?"] --> D["Driver troca<br/>{address} pelo Address"]
+    V["Device (um por aparelho)<br/>Address: 002"] --> D
+    D --> W["Enviado: @002PRZ?"]
+```
+
+- O mesmo profile serve para todos os 937B; cada device diz o seu número.
+- O padrão da resposta também usa `{address}`, então uma resposta de outro aparelho não é aceita.
+- Se o profile pede `{address}` e o device não tem `Address`, o driver recusa o pedido **antes de enviar qualquer coisa**: mandar um comando sem endereço num fio compartilhado poderia confundir outro aparelho.
+- O endereço só aceita letras, números, `.`, `_` e `-`, para que ninguém consiga enfiar um segundo comando por ele.
+- Instrumentos sem endereço (RS-232 ponto a ponto, ou só TCP) simplesmente não usam `{address}`.
+
 ## Passo a passo de uma leitura
 
 ```mermaid

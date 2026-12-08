@@ -18,7 +18,9 @@ Quando vários recursos fazem sentido juntos, você pode reuni-los em um comando
 
 ### Formatos aceitos em `writeTemplate`
 
-O simulador ASCII usa um modelo simples, como `SET:SP {value}`. Já os perfis do MKS 937A, SML01 e 33521A também usam expressões de template do Go (`{{...}}`) para formatar ajustes ou comandos fixos sem valor (como `HWRESET`). Tanto o [driver](../device-services/device-ascii-stream/internal/driver/driver.go) quanto o [validador](../config-sync/validate.go) aceitam esses três formatos e conferem a sintaxe dos templates do Go durante a validação.
+O simulador ASCII usa um modelo simples, como `SET:SP {value}`. Já os perfis do MKS 937A, SML01 e 33521A também usam expressões de template do Go (`{{...}}`) para formatar ajustes ou comandos fixos sem valor (como `HWRESET`). Quando o instrumento tem endereço (como o MKS 937B num fio RS-485), o perfil escreve `{address}` no lugar do número e cada device informa o seu em `Address`, junto do IP e da porta. Assim um único perfil serve para todos os aparelhos do mesmo modelo (veja [como funciona](../device-services/device-ascii-stream/COMO-FUNCIONA.md#o-endereço-do-instrumento)).
+
+Tanto o [driver](../device-services/device-ascii-stream/internal/driver/driver.go) quanto o [validador](../config-sync/validate.go) aceitam esses três formatos e conferem a sintaxe dos templates do Go durante a validação.
 
 ## Como preparar um perfil novo?
 

@@ -53,3 +53,34 @@ deviceList:
       - interval: "3s"
         onChange: false
         sourceName: "InstrumentTelemetry"
+
+  # ---- MKS 937B REAL, EM PRODUÇÃO: somente leitura (ver TODO.md) ----
+  # O config-sync cria todo device já ligado: comente este bloco para parar de ler o MKS.
+  # O IOC EPICS precisa estar parado antes (um cliente por vez no conversor).
+  # Endereço RS-485 deste MKS: 002 (o 048 do IOC é de outro MKS). O profile usa {address}
+  # e o driver troca pelo Address abaixo.
+  - name: "MKS-937B-Real-01"
+    serviceName: "device-ascii-stream"
+    profileName: "MKS-937B-Profile"
+    description: "MKS 937B in production, read-only, via serial-to-Ethernet converter"
+    labels:
+      - "ascii-tcp"
+      - "mks-937b"
+      - "read-only"
+    protocols:
+      ascii-tcp:
+        Host: "10.0.4.169"
+        Port: "4001"
+        Terminator: "SEMICOLON_FF"
+        TimeoutMs: "2000"
+        Address: "002"
+    autoEvents:
+      - interval: "1s"
+        onChange: false
+        sourceName: "Pressures"
+      - interval: "60s"
+        onChange: false
+        sourceName: "Settings"
+      - interval: "1h"
+        onChange: false
+        sourceName: "Identity"

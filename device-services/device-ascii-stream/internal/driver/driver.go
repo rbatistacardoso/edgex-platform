@@ -35,7 +35,12 @@ const (
 	// How long the pre-send check waits to see whether anything arrived. It adds about this
 	// much to each command when the connection is quiet, which is the normal case.
 	preSendCheckWindow = time.Millisecond
+	// Placeholder a profile attribute may use for the device's own Address.
+	addressPlaceholder = "{address}"
 )
+
+// An Address is pasted into commands and patterns, so it may only hold plain characters.
+var validAddress = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 type asciiConfig struct {
 	Host             string
@@ -43,6 +48,7 @@ type asciiConfig struct {
 	Terminator       string // Wire bytes, not the configuration enum.
 	TimeoutMs        int
 	RequestTimeoutMs int
+	Address          string // Optional instrument address that replaces {address} in profile attributes.
 }
 
 type tcpClient struct {
@@ -204,7 +210,10 @@ func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]mode
 		if err != nil {
 			return nil, err
 		}
-		re, err := d.resourceRegex(req, "readRegex")
+		if readCmd, err = withAddress(readCmd, cfg.Address, false); err != nil {
+			return nil, fmt.Errorf("resource %q readCommand: %w", req.DeviceResourceName, err)
+		}
+		re, err := d.resourceRegex(req, "readRegex", cfg.Address)
 		if err != nil {
 			return nil, fmt.Errorf("resource %q: %w", req.DeviceResourceName, err)
 		}
@@ -279,6 +288,9 @@ func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]mod
 		if err != nil {
 			return err
 		}
+		if tplStr, err = withAddress(tplStr, cfg.Address, false); err != nil {
+			return fmt.Errorf("resource %q writeTemplate: %w", req.DeviceResourceName, err)
+		}
 		val, valStr, err := extractParamValue(req.Type, params[i])
 		if err != nil {
 			return fmt.Errorf("resource %q extract write value: %w", req.DeviceResourceName, err)
@@ -293,7 +305,7 @@ func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]mod
 		if containsWriteTerminator(rendered, cfg.Terminator) {
 			return fmt.Errorf("resource %q rendered write command contains illegal line terminator character", req.DeviceResourceName)
 		}
-		ops[i], err = d.prepareWrite(req, rendered, cfg.Terminator)
+		ops[i], err = d.prepareWrite(req, rendered, cfg)
 		if err != nil {
 			return fmt.Errorf("resource %q: %w", req.DeviceResourceName, err)
 		}
@@ -316,16 +328,23 @@ type writeOperation struct {
 	verifyCommand        string
 }
 
-func (d *Driver) prepareWrite(req dsModels.CommandRequest, command, term string) (writeOperation, error) {
-	op := writeOperation{command: command, verifyCommand: optionalAttr(req, "writeVerifyCommand")}
-	var err error
-	if op.ack, err = d.resourceRegex(req, "writeAckRegex"); err != nil {
+// prepareWrite gathers everything one write needs (acknowledgement, interim and verification
+// patterns) and checks that the profile combined them sensibly, before anything is sent.
+// The device's Address replaces {address} in every one of these attributes.
+func (d *Driver) prepareWrite(req dsModels.CommandRequest, command string, cfg asciiConfig) (writeOperation, error) {
+	term := cfg.Terminator
+	verifyCommand, err := withAddress(optionalAttr(req, "writeVerifyCommand"), cfg.Address, false)
+	if err != nil {
+		return writeOperation{}, fmt.Errorf("writeVerifyCommand: %w", err)
+	}
+	op := writeOperation{command: command, verifyCommand: verifyCommand}
+	if op.ack, err = d.resourceRegex(req, "writeAckRegex", cfg.Address); err != nil {
 		return op, err
 	}
-	if op.pending, err = d.resourceRegex(req, "writePendingRegex"); err != nil {
+	if op.pending, err = d.resourceRegex(req, "writePendingRegex", cfg.Address); err != nil {
 		return op, err
 	}
-	if op.verify, err = d.resourceRegex(req, "writeVerifyRegex"); err != nil {
+	if op.verify, err = d.resourceRegex(req, "writeVerifyRegex", cfg.Address); err != nil {
 		return op, err
 	}
 	if op.pending != nil && op.ack == nil {
@@ -360,10 +379,16 @@ func (op writeOperation) execute(ctx context.Context, tc *tcpClient) error {
 	return nil
 }
 
-func (d *Driver) resourceRegex(req dsModels.CommandRequest, key string) (*regexp.Regexp, error) {
+// resourceRegex compiles the regular expression stored in a resource attribute, after putting
+// the device's Address in place of {address}. A missing attribute means "no pattern".
+func (d *Driver) resourceRegex(req dsModels.CommandRequest, key, address string) (*regexp.Regexp, error) {
 	pattern := optionalAttr(req, key)
 	if pattern == "" {
 		return nil, nil
+	}
+	pattern, err := withAddress(pattern, address, true)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", key, err)
 	}
 	re, err := d.compileRegex(pattern)
 	if err != nil {
@@ -1032,6 +1057,24 @@ func extractParamValue(valueType string, param *dsModels.CommandValue) (any, str
 	}
 }
 
+// withAddress puts the device's Address wherever a profile attribute says {address}, so one
+// profile serves every unit of a model and each device only states its own address.
+// Inside a regular expression (quote=true) the address is escaped to match literally.
+// An attribute that asks for an address the device does not have is an error, so the driver
+// never sends a command with the address missing.
+func withAddress(attr, address string, quote bool) (string, error) {
+	if !strings.Contains(attr, addressPlaceholder) {
+		return attr, nil
+	}
+	if address == "" {
+		return "", fmt.Errorf("uses %s but the device has no Address", addressPlaceholder)
+	}
+	if quote {
+		address = regexp.QuoteMeta(address)
+	}
+	return strings.ReplaceAll(attr, addressPlaceholder, address), nil
+}
+
 func requiredAttr(req dsModels.CommandRequest, key string) (string, error) {
 	val := optionalAttr(req, key)
 	if val == "" {
@@ -1077,7 +1120,13 @@ func parseASCIIConfig(protocols map[string]models.ProtocolProperties) (asciiConf
 	if err != nil || requestMs <= 0 || int64(requestMs) > math.MaxInt64/int64(time.Millisecond) {
 		return asciiConfig{}, fmt.Errorf("invalid %s RequestTimeoutMs: %v", protocolName, props["RequestTimeoutMs"])
 	}
+	// Address is optional: only instruments that are addressed on a shared line need it.
+	address := strings.TrimSpace(propToString(props["Address"]))
+	if address != "" && !validAddress.MatchString(address) {
+		return asciiConfig{}, fmt.Errorf("invalid %s Address %q (letters, digits, '.', '_' and '-' only)", protocolName, address)
+	}
 	return asciiConfig{
+		Address:          address,
 		RequestTimeoutMs: requestMs,
 		Host:             host,
 		Port:             port,

@@ -1,67 +1,835 @@
 name: "MKS-937B-Profile"
 manufacturer: "MKS Instruments"
 model: "937B"
-description: "Pressure and sensor status in native 937B command mode via a transparent serial-to-TCP converter"
-labels: ["ascii-tcp", "vacuum", "mks-937b"]
+description: "Read-only: every value the MKS 937B EPICS IOC reads, plus cold cathode state (T) and relay delay (TDC)"
+labels: ["ascii-tcp", "vacuum", "mks-937b", "read-only"]
 
-# 937B Controller Instruction Manual, sections 9.2, 9.3 and 9.9.
-# Factory address 253 (not broadcast). For another address, change both
-# command and ACK prefixes together. SEMICOLON_FF adds/removes the wire suffix.
-# PRZ returns six space-separated values, including status tokens such as
-# OFF, NO_GAUGE or LO<E-11. One shared readCommand samples all six together.
+# READ-ONLY ON PURPOSE: this controller is in production.
+# - Every resource is readWrite R and has no writeTemplate, so the driver refuses any write.
+# - Every readCommand ends in "?" (a query). Left out on purpose: all "!" commands,
+#   "@254SEM!TXT" (a write the IOC sends to the broadcast address) and ATM?/VAC? (calibration).
+# - Unlike the IOC, nothing here writes a value back at startup.
+# Source of the list: aro/device-iocs/mks937b-epics-ioc (protocol mks937b.proto, databases *.db),
+# plus T and TDC from the 937B manual (section 9.7); relay modes come from one ENA query.
+# Address: every command and pattern uses {address}; each device sets its own RS-485 address
+# in its ascii-tcp properties (Address: "002"). A device without Address cannot read: the driver
+# refuses instead of sending a command with no address.
+# Replies look like "@002ACK<value>;FF"; the device sets Terminator SEMICOLON_FF so ";FF" is stripped.
+# Most resources keep the reply payload as text: "<value>" on ACK or "NAK<code>" on refusal,
+# because one failed resource would fail the whole AutoEvent group.
 deviceResources:
   - name: "Channel1Pressure"
+    description: "Channel 1 pressure or status token (PRZ)"
     attributes:
-      readCommand: "@253PRZ?"
-      readRegex: '^@253ACK([^ ;]+)(?: +[^ ;]+){5}$'
+      readCommand: "@{address}PRZ?"
+      readRegex: '^@{address}ACK([^ ]+)(?: +[^ ]+){5}$'
     properties:
       valueType: "String"
       readWrite: "R"
   - name: "Channel2Pressure"
+    description: "Channel 2 pressure or status token (PRZ)"
     attributes:
-      readCommand: "@253PRZ?"
-      readRegex: '^@253ACK[^ ;]+ +([^ ;]+)(?: +[^ ;]+){4}$'
+      readCommand: "@{address}PRZ?"
+      readRegex: '^@{address}ACK(?:[^ ]+ +){1}([^ ]+)(?: +[^ ]+){4}$'
     properties:
       valueType: "String"
       readWrite: "R"
   - name: "Channel3Pressure"
+    description: "Channel 3 pressure or status token (PRZ)"
     attributes:
-      readCommand: "@253PRZ?"
-      readRegex: '^@253ACK(?:[^ ;]+ +){2}([^ ;]+)(?: +[^ ;]+){3}$'
+      readCommand: "@{address}PRZ?"
+      readRegex: '^@{address}ACK(?:[^ ]+ +){2}([^ ]+)(?: +[^ ]+){3}$'
     properties:
       valueType: "String"
       readWrite: "R"
   - name: "Channel4Pressure"
+    description: "Channel 4 pressure or status token (PRZ)"
     attributes:
-      readCommand: "@253PRZ?"
-      readRegex: '^@253ACK(?:[^ ;]+ +){3}([^ ;]+)(?: +[^ ;]+){2}$'
+      readCommand: "@{address}PRZ?"
+      readRegex: '^@{address}ACK(?:[^ ]+ +){3}([^ ]+)(?: +[^ ]+){2}$'
     properties:
       valueType: "String"
       readWrite: "R"
   - name: "Channel5Pressure"
+    description: "Channel 5 pressure or status token (PRZ)"
     attributes:
-      readCommand: "@253PRZ?"
-      readRegex: '^@253ACK(?:[^ ;]+ +){4}([^ ;]+) +[^ ;]+$'
+      readCommand: "@{address}PRZ?"
+      readRegex: '^@{address}ACK(?:[^ ]+ +){4}([^ ]+)(?: +[^ ]+){1}$'
     properties:
       valueType: "String"
       readWrite: "R"
   - name: "Channel6Pressure"
+    description: "Channel 6 pressure or status token (PRZ)"
     attributes:
-      readCommand: "@253PRZ?"
-      readRegex: '^@253ACK(?:[^ ;]+ +){5}([^ ;]+)$'
+      readCommand: "@{address}PRZ?"
+      readRegex: '^@{address}ACK(?:[^ ]+ +){5}([^ ]+)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay1SetpointStatus"
+    description: "Relay 1 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{0}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay2SetpointStatus"
+    description: "Relay 2 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{1}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay3SetpointStatus"
+    description: "Relay 3 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{2}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay4SetpointStatus"
+    description: "Relay 4 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{3}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay5SetpointStatus"
+    description: "Relay 5 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{4}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay6SetpointStatus"
+    description: "Relay 6 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{5}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay7SetpointStatus"
+    description: "Relay 7 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{6}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay8SetpointStatus"
+    description: "Relay 8 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{7}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay9SetpointStatus"
+    description: "Relay 9 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{8}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay10SetpointStatus"
+    description: "Relay 10 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{9}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay11SetpointStatus"
+    description: "Relay 11 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{10}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay12SetpointStatus"
+    description: "Relay 12 setpoint state, one character of SSA"
+    attributes:
+      readCommand: "@{address}SSA?"
+      readRegex: '^@{address}ACK.{11}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode1Status"
+    description: "Cold cathode channel 1 state: W wait, O off, G good, C control, P protect, R rear panel, H high, L low (T)"
+    attributes:
+      readCommand: "@{address}T1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode3Status"
+    description: "Cold cathode channel 3 state: W wait, O off, G good, C control, P protect, R rear panel, H high, L low (T)"
+    attributes:
+      readCommand: "@{address}T3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay1Setpoint"
+    description: "Relay 1 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay1Hysteresis"
+    description: "Relay 1 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay1Direction"
+    description: "Relay 1 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay2Setpoint"
+    description: "Relay 2 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP2?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay2Hysteresis"
+    description: "Relay 2 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH2?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay2Direction"
+    description: "Relay 2 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD2?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay3Setpoint"
+    description: "Relay 3 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay3Hysteresis"
+    description: "Relay 3 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay3Direction"
+    description: "Relay 3 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay4Setpoint"
+    description: "Relay 4 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP4?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay4Hysteresis"
+    description: "Relay 4 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH4?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay4Direction"
+    description: "Relay 4 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD4?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay5Setpoint"
+    description: "Relay 5 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP5?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay5Hysteresis"
+    description: "Relay 5 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH5?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay5Direction"
+    description: "Relay 5 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD5?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay6Setpoint"
+    description: "Relay 6 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP6?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay6Hysteresis"
+    description: "Relay 6 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH6?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay6Direction"
+    description: "Relay 6 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD6?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay7Setpoint"
+    description: "Relay 7 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP7?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay7Hysteresis"
+    description: "Relay 7 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH7?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay7Direction"
+    description: "Relay 7 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD7?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay8Setpoint"
+    description: "Relay 8 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP8?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay8Hysteresis"
+    description: "Relay 8 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH8?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay8Direction"
+    description: "Relay 8 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD8?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay9Setpoint"
+    description: "Relay 9 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP9?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay9Hysteresis"
+    description: "Relay 9 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH9?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay9Direction"
+    description: "Relay 9 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD9?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay10Setpoint"
+    description: "Relay 10 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP10?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay10Hysteresis"
+    description: "Relay 10 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH10?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay10Direction"
+    description: "Relay 10 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD10?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay11Setpoint"
+    description: "Relay 11 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP11?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay11Hysteresis"
+    description: "Relay 11 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH11?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay11Direction"
+    description: "Relay 11 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD11?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay12Setpoint"
+    description: "Relay 12 setpoint (SP)"
+    attributes:
+      readCommand: "@{address}SP12?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay12Hysteresis"
+    description: "Relay 12 hysteresis (SH)"
+    attributes:
+      readCommand: "@{address}SH12?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay12Direction"
+    description: "Relay 12 direction ABOVE/BELOW (SD)"
+    attributes:
+      readCommand: "@{address}SD12?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay1Mode"
+    description: "Relay 1 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{0}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay2Mode"
+    description: "Relay 2 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{1}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay3Mode"
+    description: "Relay 3 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{2}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay4Mode"
+    description: "Relay 4 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{3}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay5Mode"
+    description: "Relay 5 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{4}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay6Mode"
+    description: "Relay 6 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{5}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay7Mode"
+    description: "Relay 7 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{6}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay8Mode"
+    description: "Relay 8 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{7}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay9Mode"
+    description: "Relay 9 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{8}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay10Mode"
+    description: "Relay 10 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{9}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay11Mode"
+    description: "Relay 11 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{10}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Relay12Mode"
+    description: "Relay 12 mode, one digit of ENA: 0 CLEAR, 1 SET, 2 ENABLE"
+    attributes:
+      readCommand: "@{address}ENA?"
+      readRegex: '^@{address}ACK.{11}(.)'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode1ProtectionSetpoint"
+    description: "Cold cathode channel 1 (PRO)"
+    attributes:
+      readCommand: "@{address}PRO1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode1ControlSetpoint"
+    description: "Cold cathode channel 1 (CSP)"
+    attributes:
+      readCommand: "@{address}CSP1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode1ControlHysteresis"
+    description: "Cold cathode channel 1 (CHP)"
+    attributes:
+      readCommand: "@{address}CHP1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode1FastRelaySetpoint"
+    description: "Cold cathode channel 1 (FRC)"
+    attributes:
+      readCommand: "@{address}FRC1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode1ControlChannel"
+    description: "Cold cathode channel 1 (CSE)"
+    attributes:
+      readCommand: "@{address}CSE1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode1ControlMode"
+    description: "Cold cathode channel 1 (CTL)"
+    attributes:
+      readCommand: "@{address}CTL1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode1RelayDelay"
+    description: "Cold cathode channel 1 (TDC)"
+    attributes:
+      readCommand: "@{address}TDC1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode3ProtectionSetpoint"
+    description: "Cold cathode channel 3 (PRO)"
+    attributes:
+      readCommand: "@{address}PRO3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode3ControlSetpoint"
+    description: "Cold cathode channel 3 (CSP)"
+    attributes:
+      readCommand: "@{address}CSP3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode3ControlHysteresis"
+    description: "Cold cathode channel 3 (CHP)"
+    attributes:
+      readCommand: "@{address}CHP3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode3FastRelaySetpoint"
+    description: "Cold cathode channel 3 (FRC)"
+    attributes:
+      readCommand: "@{address}FRC3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode3ControlChannel"
+    description: "Cold cathode channel 3 (CSE)"
+    attributes:
+      readCommand: "@{address}CSE3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode3ControlMode"
+    description: "Cold cathode channel 3 (CTL)"
+    attributes:
+      readCommand: "@{address}CTL3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ColdCathode3RelayDelay"
+    description: "Cold cathode channel 3 (TDC)"
+    attributes:
+      readCommand: "@{address}TDC3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel1Power"
+    description: "Channel 1 power or high voltage ON/OFF (CP)"
+    attributes:
+      readCommand: "@{address}CP1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel2Power"
+    description: "Channel 2 power or high voltage ON/OFF (CP)"
+    attributes:
+      readCommand: "@{address}CP2?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel3Power"
+    description: "Channel 3 power or high voltage ON/OFF (CP)"
+    attributes:
+      readCommand: "@{address}CP3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel4Power"
+    description: "Channel 4 power or high voltage ON/OFF (CP)"
+    attributes:
+      readCommand: "@{address}CP4?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel5Power"
+    description: "Channel 5 power or high voltage ON/OFF (CP)"
+    attributes:
+      readCommand: "@{address}CP5?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Channel6Power"
+    description: "Channel 6 power or high voltage ON/OFF (CP)"
+    attributes:
+      readCommand: "@{address}CP6?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "SerialNumber"
+    description: "Controller serial number (SN)"
+    attributes:
+      readCommand: "@{address}SN?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "FirmwareSlotA"
+    description: "Firmware version SlotA (FV1)"
+    attributes:
+      readCommand: "@{address}FV1?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "FirmwareSlotB"
+    description: "Firmware version SlotB (FV2)"
+    attributes:
+      readCommand: "@{address}FV2?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "FirmwareSlotC"
+    description: "Firmware version SlotC (FV3)"
+    attributes:
+      readCommand: "@{address}FV3?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "FirmwareAIO"
+    description: "Firmware version AIO (FV4)"
+    attributes:
+      readCommand: "@{address}FV4?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "FirmwareCOMM"
+    description: "Firmware version COMM (FV5)"
+    attributes:
+      readCommand: "@{address}FV5?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "FirmwareMain"
+    description: "Firmware version Main (FV6)"
+    attributes:
+      readCommand: "@{address}FV6?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ModuleTypes"
+    description: "Module types in slots A,B,C (MT)"
+    attributes:
+      readCommand: "@{address}MT?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "SensorTypeA"
+    description: "Sensor type in slot A (STA)"
+    attributes:
+      readCommand: "@{address}STA?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "SensorTypeB"
+    description: "Sensor type in slot B (STB)"
+    attributes:
+      readCommand: "@{address}STB?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "SensorTypeC"
+    description: "Sensor type in slot C (STC)"
+    attributes:
+      readCommand: "@{address}STC?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
     properties:
       valueType: "String"
       readWrite: "R"
   - name: "PressureUnit"
+    description: "Pressure unit (U)"
     attributes:
-      readCommand: "@253U?"
-      readRegex: '^@253ACK(?i:(Torr|MBAR|PASCAL|Micron))$'
+      readCommand: "@{address}U?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "ResponseDelay"
+    description: "RS-485 response delay (DLY)"
+    attributes:
+      readCommand: "@{address}DLY?"
+      readRegex: '^@{address}(?:ACK)?(.*)$'
     properties:
       valueType: "String"
       readWrite: "R"
 
 deviceCommands:
-  - name: "AllPressures"
+  # Six pressures, twelve relay states and cold cathode states (4 queries)
+  - name: "Pressures"
     readWrite: "R"
     resourceOperations:
       - deviceResource: "Channel1Pressure"
@@ -70,4 +838,106 @@ deviceCommands:
       - deviceResource: "Channel4Pressure"
       - deviceResource: "Channel5Pressure"
       - deviceResource: "Channel6Pressure"
+      - deviceResource: "Relay1SetpointStatus"
+      - deviceResource: "Relay2SetpointStatus"
+      - deviceResource: "Relay3SetpointStatus"
+      - deviceResource: "Relay4SetpointStatus"
+      - deviceResource: "Relay5SetpointStatus"
+      - deviceResource: "Relay6SetpointStatus"
+      - deviceResource: "Relay7SetpointStatus"
+      - deviceResource: "Relay8SetpointStatus"
+      - deviceResource: "Relay9SetpointStatus"
+      - deviceResource: "Relay10SetpointStatus"
+      - deviceResource: "Relay11SetpointStatus"
+      - deviceResource: "Relay12SetpointStatus"
+      - deviceResource: "ColdCathode1Status"
+      - deviceResource: "ColdCathode3Status"
+  # Relay, cold cathode and channel power settings
+  - name: "Settings"
+    readWrite: "R"
+    resourceOperations:
+      - deviceResource: "Relay1Setpoint"
+      - deviceResource: "Relay1Hysteresis"
+      - deviceResource: "Relay1Direction"
+      - deviceResource: "Relay2Setpoint"
+      - deviceResource: "Relay2Hysteresis"
+      - deviceResource: "Relay2Direction"
+      - deviceResource: "Relay3Setpoint"
+      - deviceResource: "Relay3Hysteresis"
+      - deviceResource: "Relay3Direction"
+      - deviceResource: "Relay4Setpoint"
+      - deviceResource: "Relay4Hysteresis"
+      - deviceResource: "Relay4Direction"
+      - deviceResource: "Relay5Setpoint"
+      - deviceResource: "Relay5Hysteresis"
+      - deviceResource: "Relay5Direction"
+      - deviceResource: "Relay6Setpoint"
+      - deviceResource: "Relay6Hysteresis"
+      - deviceResource: "Relay6Direction"
+      - deviceResource: "Relay7Setpoint"
+      - deviceResource: "Relay7Hysteresis"
+      - deviceResource: "Relay7Direction"
+      - deviceResource: "Relay8Setpoint"
+      - deviceResource: "Relay8Hysteresis"
+      - deviceResource: "Relay8Direction"
+      - deviceResource: "Relay9Setpoint"
+      - deviceResource: "Relay9Hysteresis"
+      - deviceResource: "Relay9Direction"
+      - deviceResource: "Relay10Setpoint"
+      - deviceResource: "Relay10Hysteresis"
+      - deviceResource: "Relay10Direction"
+      - deviceResource: "Relay11Setpoint"
+      - deviceResource: "Relay11Hysteresis"
+      - deviceResource: "Relay11Direction"
+      - deviceResource: "Relay12Setpoint"
+      - deviceResource: "Relay12Hysteresis"
+      - deviceResource: "Relay12Direction"
+      - deviceResource: "Relay1Mode"
+      - deviceResource: "Relay2Mode"
+      - deviceResource: "Relay3Mode"
+      - deviceResource: "Relay4Mode"
+      - deviceResource: "Relay5Mode"
+      - deviceResource: "Relay6Mode"
+      - deviceResource: "Relay7Mode"
+      - deviceResource: "Relay8Mode"
+      - deviceResource: "Relay9Mode"
+      - deviceResource: "Relay10Mode"
+      - deviceResource: "Relay11Mode"
+      - deviceResource: "Relay12Mode"
+      - deviceResource: "ColdCathode1ProtectionSetpoint"
+      - deviceResource: "ColdCathode1ControlSetpoint"
+      - deviceResource: "ColdCathode1ControlHysteresis"
+      - deviceResource: "ColdCathode1FastRelaySetpoint"
+      - deviceResource: "ColdCathode1ControlChannel"
+      - deviceResource: "ColdCathode1ControlMode"
+      - deviceResource: "ColdCathode1RelayDelay"
+      - deviceResource: "ColdCathode3ProtectionSetpoint"
+      - deviceResource: "ColdCathode3ControlSetpoint"
+      - deviceResource: "ColdCathode3ControlHysteresis"
+      - deviceResource: "ColdCathode3FastRelaySetpoint"
+      - deviceResource: "ColdCathode3ControlChannel"
+      - deviceResource: "ColdCathode3ControlMode"
+      - deviceResource: "ColdCathode3RelayDelay"
+      - deviceResource: "Channel1Power"
+      - deviceResource: "Channel2Power"
+      - deviceResource: "Channel3Power"
+      - deviceResource: "Channel4Power"
+      - deviceResource: "Channel5Power"
+      - deviceResource: "Channel6Power"
+  # Serial number, firmware, modules, sensors, unit
+  - name: "Identity"
+    readWrite: "R"
+    resourceOperations:
+      - deviceResource: "SerialNumber"
+      - deviceResource: "FirmwareSlotA"
+      - deviceResource: "FirmwareSlotB"
+      - deviceResource: "FirmwareSlotC"
+      - deviceResource: "FirmwareAIO"
+      - deviceResource: "FirmwareCOMM"
+      - deviceResource: "FirmwareMain"
+      - deviceResource: "ModuleTypes"
+      - deviceResource: "SensorTypeA"
+      - deviceResource: "SensorTypeB"
+      - deviceResource: "SensorTypeC"
       - deviceResource: "PressureUnit"
+      - deviceResource: "ResponseDelay"

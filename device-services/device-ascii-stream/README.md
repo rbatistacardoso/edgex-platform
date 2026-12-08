@@ -15,6 +15,9 @@ This file is the technical reference. For a plain-language explanation in Portug
 | `Terminator` | no | `CRLF` | Delimiter used both ways: `CRLF`, `LF`, `CR`, or `SEMICOLON_FF` (literal ASCII `;FF`) |
 | `TimeoutMs` | no | `2000` | Time limit for one connection attempt or one exchange, including any interim reply |
 | `RequestTimeoutMs` | no | Greater of `30000` and `TimeoutMs` | Total budget in milliseconds shared by session wait, dialing and all exchanges in the EdgeX request |
+| `Address` | no | | Instrument address on a shared line (RS-485). Replaces `{address}` in profile attributes. Letters, digits, `.`, `_` and `-` only |
+
+One profile serves every unit of a model: the profile writes `{address}` where the address goes (for example `readCommand: "@{address}PRZ?"` and `readRegex: '^@{address}ACK(.*)$'`) and each device sets its own `Address`. The driver replaces `{address}` in `readCommand`, `readRegex`, `writeTemplate`, `writeAckRegex`, `writePendingRegex`, `writeVerifyCommand` and `writeVerifyRegex`; inside a regex the address matches literally. A resource that uses `{address}` on a device without `Address` fails before anything is sent. Instruments without an address simply do not use the placeholder. See the [MKS 937B profile](../../dev/profiles/mks-937b.yaml).
 
 Leave the delimiter out of commands and templates: the driver appends it before sending and strips it from replies before applying a regex. With `SEMICOLON_FF`, `OFF` and `;F` are payload; only the full `;FF` sequence ends a reply.
 

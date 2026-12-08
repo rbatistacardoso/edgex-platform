@@ -229,7 +229,7 @@ func (m *mockMKS937A) handle(cmd string) string {
 				return "AGAIN"
 			}
 			m.ccEnabled[ch] = true
-			return "PENDING"
+			return "PENDING\rOK"
 		}
 		m.ccEnabled[ch] = false
 		return "OK"
@@ -237,7 +237,7 @@ func (m *mockMKS937A) handle(cmd string) string {
 		ch := int(cmd[4] - '0')
 		m.filEnabled[ch] = cmd[0] == 'E'
 		if cmd[0] == 'E' {
-			return "PENDING"
+			return "PENDING\rOK"
 		}
 		return "OK"
 	case len(cmd) == 5 && (cmd[:4] == "EDEG" || cmd[:4] == "XDEG"):
@@ -548,7 +548,7 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 	}
 
 	// 3. Test ColdCathode1Power AGAIN behavior: first ECC1 returns AGAIN -> driver fails without retry or TCP drop,
-	//    second ECC1 returns PENDING -> succeeds!
+	//    second ECC1 returns PENDING then OK on the same socket.
 	ccTrue, _ := dsModels.NewCommandValue("ColdCathode1Power", common.ValueTypeBool, true)
 	if err := drv.HandleWriteCommands("mks-01", protocols, []dsModels.CommandRequest{reqFor("ColdCathode1Power")}, []*dsModels.CommandValue{ccTrue}); err == nil || !strings.Contains(err.Error(), "AGAIN") {
 		t.Fatalf("first ECC1 expected AGAIN error, got: %v", err)
@@ -557,9 +557,22 @@ func TestMKS937AProfileSchemaAndEndToEnd(t *testing.T) {
 		t.Fatalf("driver must not auto-retry ECC1 on AGAIN: count=%d, want 1", mks.count("ECC1"))
 	}
 	if err := drv.HandleWriteCommands("mks-01", protocols, []dsModels.CommandRequest{reqFor("ColdCathode1Power")}, []*dsModels.CommandValue{ccTrue}); err != nil {
-		t.Fatalf("second ECC1 should succeed on PENDING: %v", err)
+		t.Fatalf("second ECC1 should succeed after final OK: %v", err)
 	}
 
+	next, err := drv.HandleReadCommands("mks-01", protocols, []dsModels.CommandRequest{reqFor("Channel1Pressure")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := next[0].StringValue(); got != "1.2E-05" {
+		t.Fatalf("pressure after PENDING/OK = %q", got)
+	}
+	mks.mu.Lock()
+	mks.pressures[0] = "OK"
+	mks.mu.Unlock()
+	if _, err := drv.HandleReadCommands("mks-01", protocols, []dsModels.CommandRequest{reqFor("Channel1Pressure")}); err == nil {
+		t.Fatal("standalone OK accepted as pressure")
+	}
 	// 4. Exercise EVERY writable resource with representative values (including disable=0 for setpoints).
 	for _, r := range profile.DeviceResources {
 		if !strings.Contains(r.Properties.ReadWrite, "W") {

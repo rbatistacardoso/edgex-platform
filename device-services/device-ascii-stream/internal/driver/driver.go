@@ -25,6 +25,7 @@ import (
 const (
 	protocolName             = "ascii-tcp"
 	defaultTimeoutMs         = 2000
+	defaultRequestTimeoutMs  = 30000
 	defaultTerminator        = "CRLF"
 	semicolonFF              = ";FF"
 	defaultReconnectInterval = 5 * time.Second
@@ -33,10 +34,11 @@ const (
 )
 
 type asciiConfig struct {
-	Host       string
-	Port       int
-	Terminator string // Wire bytes, not the configuration enum.
-	TimeoutMs  int
+	Host             string
+	Port             int
+	Terminator       string // Wire bytes, not the configuration enum.
+	TimeoutMs        int
+	RequestTimeoutMs int
 }
 
 type tcpClient struct {
@@ -45,8 +47,8 @@ type tcpClient struct {
 	reconnectInterval time.Duration
 	cfg               asciiConfig
 
-	opMu   sync.Mutex // serializes wire request/response exchanges for this device
-	dialMu sync.Mutex // serializes dial attempts between background loop and callers
+	session  chan struct{} // serializes wire request/response exchanges for this device
+	dialSlot chan struct{} // serializes dial attempts between background loop and callers
 
 	stateMu      sync.Mutex // leaf lock protecting connection state fields (never held across I/O)
 	closed       bool
@@ -181,16 +183,16 @@ func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]mode
 	if len(reqs) == 0 {
 		return []*dsModels.CommandValue{}, nil
 	}
+	started := time.Now()
 	cfg, err := parseASCIIConfig(protocols)
 	if err != nil {
 		return nil, err
 	}
 
 	type readOp struct {
-		req     dsModels.CommandRequest
-		cmd     string
-		re      *regexp.Regexp
-		pattern string
+		req dsModels.CommandRequest
+		cmd string
+		re  *regexp.Regexp
 	}
 	ops := make([]readOp, len(reqs))
 	for i, req := range reqs {
@@ -198,24 +200,19 @@ func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]mode
 		if err != nil {
 			return nil, err
 		}
-		var re *regexp.Regexp
-		pattern := optionalAttr(req, "readRegex")
-		if pattern != "" {
-			re, err = d.compileRegex(pattern)
-			if err != nil {
-				return nil, fmt.Errorf("resource %q invalid readRegex %q: %w", req.DeviceResourceName, pattern, err)
-			}
+		re, err := d.resourceRegex(req, "readRegex")
+		if err != nil {
+			return nil, fmt.Errorf("resource %q: %w", req.DeviceResourceName, err)
 		}
 		ops[i] = readOp{
-			req:     req,
-			cmd:     readCmd,
-			re:      re,
-			pattern: pattern,
+			req: req,
+			cmd: readCmd,
+			re:  re,
 		}
 	}
 
 	results := make([]*dsModels.CommandValue, 0, len(ops))
-	err = d.withClient(deviceName, cfg, func(tc *tcpClient) error {
+	err = d.withClient(deviceName, cfg, started, func(ctx context.Context, tc *tcpClient) error {
 		// Coalesce identical readCommands within a single batch so multi-field
 		// instrument responses (e.g., all channels, relay status bitmasks, versions)
 		// only perform one wire exchange per batch.
@@ -224,7 +221,7 @@ func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]mode
 			line, cached := batchCache[op.cmd]
 			if !cached {
 				var err error
-				line, err = tc.exchange(op.cmd)
+				line, err = tc.exchange(ctx, op.cmd, nil)
 				if err != nil {
 					return fmt.Errorf("resource %q read exchange %q: %w", op.req.DeviceResourceName, op.cmd, err)
 				}
@@ -236,7 +233,7 @@ func (d *Driver) HandleReadCommands(deviceName string, protocols map[string]mode
 				var err error
 				matched, err = extractRegexValue(op.re, line)
 				if err != nil {
-					return fmt.Errorf("resource %q regex %q on line %q: %w", op.req.DeviceResourceName, op.pattern, line, err)
+					return fmt.Errorf("resource %q regex %q on line %q: %w", op.req.DeviceResourceName, op.re, line, err)
 				}
 			}
 
@@ -266,16 +263,13 @@ func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]mod
 	if len(reqs) == 0 {
 		return nil
 	}
+	started := time.Now()
 	cfg, err := parseASCIIConfig(protocols)
 	if err != nil {
 		return err
 	}
 
-	type writeOp struct {
-		cmd   string
-		ackRe *regexp.Regexp
-	}
-	ops := make([]writeOp, len(reqs))
+	ops := make([]writeOperation, len(reqs))
 	for i, req := range reqs {
 		tplStr, err := requiredAttr(req, "writeTemplate")
 		if err != nil {
@@ -295,33 +289,83 @@ func (d *Driver) HandleWriteCommands(deviceName string, protocols map[string]mod
 		if containsWriteTerminator(rendered, cfg.Terminator) {
 			return fmt.Errorf("resource %q rendered write command contains illegal line terminator character", req.DeviceResourceName)
 		}
-		var ackRe *regexp.Regexp
-		if ackPattern := optionalAttr(req, "writeAckRegex"); ackPattern != "" {
-			ackRe, err = d.compileRegex(ackPattern)
-			if err != nil {
-				return fmt.Errorf("resource %q invalid writeAckRegex %q: %w", req.DeviceResourceName, ackPattern, err)
-			}
-		}
-		ops[i] = writeOp{
-			cmd:   rendered,
-			ackRe: ackRe,
+		ops[i], err = d.prepareWrite(req, rendered, cfg.Terminator)
+		if err != nil {
+			return fmt.Errorf("resource %q: %w", req.DeviceResourceName, err)
 		}
 	}
 
-	return d.withClient(deviceName, cfg, func(tc *tcpClient) error {
+	return d.withClient(deviceName, cfg, started, func(ctx context.Context, tc *tcpClient) error {
 		for i, op := range ops {
-			// Always read one reply line to keep the TCP line stream synchronized.
-			// Never auto-retry commands; message-level retries belong to callers/AutoEvents.
-			reply, err := tc.exchange(op.cmd)
-			if err != nil {
-				return fmt.Errorf("resource %q write exchange %q: %w", reqs[i].DeviceResourceName, op.cmd, err)
-			}
-			if op.ackRe != nil && !op.ackRe.MatchString(reply) {
-				return fmt.Errorf("resource %q write ack mismatch: reply %q did not match %q", reqs[i].DeviceResourceName, reply, op.ackRe.String())
+			if err := op.execute(ctx, tc); err != nil {
+				return fmt.Errorf("resource %q: %d of %d batch operations completed before failure, %d subsequent operations skipped: %w",
+					reqs[i].DeviceResourceName, i, len(ops), len(ops)-i-1, err)
 			}
 		}
 		return nil
 	})
+}
+
+type writeOperation struct {
+	command              string
+	ack, pending, verify *regexp.Regexp
+	verifyCommand        string
+}
+
+func (d *Driver) prepareWrite(req dsModels.CommandRequest, command, term string) (writeOperation, error) {
+	op := writeOperation{command: command, verifyCommand: optionalAttr(req, "writeVerifyCommand")}
+	var err error
+	if op.ack, err = d.resourceRegex(req, "writeAckRegex"); err != nil {
+		return op, err
+	}
+	if op.pending, err = d.resourceRegex(req, "writePendingRegex"); err != nil {
+		return op, err
+	}
+	if op.verify, err = d.resourceRegex(req, "writeVerifyRegex"); err != nil {
+		return op, err
+	}
+	if op.pending != nil && op.ack == nil {
+		return op, errors.New("writePendingRegex requires writeAckRegex")
+	}
+	if (op.verifyCommand != "") != (op.verify != nil) {
+		return op, errors.New("writeVerifyCommand and writeVerifyRegex must be configured together")
+	}
+	if containsWriteTerminator(op.verifyCommand, term) {
+		return op, errors.New("writeVerifyCommand contains a message terminator")
+	}
+	return op, nil
+}
+
+func (op writeOperation) execute(ctx context.Context, tc *tcpClient) error {
+	reply, err := tc.exchange(ctx, op.command, op.pending)
+	if err != nil {
+		return err
+	}
+	if op.ack != nil && !op.ack.MatchString(reply) {
+		return fmt.Errorf("write ack mismatch: reply %q did not match %q", reply, op.ack)
+	}
+	if op.verify != nil {
+		reply, err = tc.exchange(ctx, op.verifyCommand, nil)
+		if err != nil {
+			return fmt.Errorf("write sent, verification incomplete: %w", err)
+		}
+		if !op.verify.MatchString(reply) {
+			return fmt.Errorf("write verification %q returned %q", op.verifyCommand, reply)
+		}
+	}
+	return nil
+}
+
+func (d *Driver) resourceRegex(req dsModels.CommandRequest, key string) (*regexp.Regexp, error) {
+	pattern := optionalAttr(req, key)
+	if pattern == "" {
+		return nil, nil
+	}
+	re, err := d.compileRegex(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s %q: %w", key, pattern, err)
+	}
+	return re, nil
 }
 
 func (d *Driver) compileRegex(pattern string) (*regexp.Regexp, error) {
@@ -394,6 +438,8 @@ func (d *Driver) newTCPClient(deviceName string, cfg asciiConfig) *tcpClient {
 		reconnectInterval: interval,
 		cfg:               cfg,
 		ctx:               ctx,
+		session:           make(chan struct{}, 1),
+		dialSlot:          make(chan struct{}, 1),
 		cancel:            cancel,
 		reconnectCh:       make(chan struct{}, 1),
 		doneCh:            make(chan struct{}),
@@ -424,15 +470,36 @@ func (d *Driver) getOrCreateClient(deviceName string, cfg asciiConfig) *tcpClien
 	return tc
 }
 
-func (d *Driver) withClient(deviceName string, cfg asciiConfig, fn func(*tcpClient) error) error {
-	tc := d.getOrCreateClient(deviceName, cfg)
-	tc.opMu.Lock()
-	defer tc.opMu.Unlock()
-
-	if err := tc.ensureConnected(); err != nil {
-		return err
+func acquire(ctx context.Context, slot chan struct{}) error {
+	select {
+	case slot <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-slot
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return fn(tc)
+}
+
+func (d *Driver) withClient(deviceName string, cfg asciiConfig, started time.Time, fn func(context.Context, *tcpClient) error) error {
+	tc := d.getOrCreateClient(deviceName, cfg)
+	ctx, cancel := context.WithDeadline(tc.ctx, started.Add(time.Duration(cfg.RequestTimeoutMs)*time.Millisecond))
+	defer cancel()
+
+	queued := time.Now()
+	if err := acquire(ctx, tc.session); err != nil {
+		return fmt.Errorf("device %q waiting for session (%s), no command sent: %w", deviceName, time.Since(queued), err)
+	}
+	defer func() { <-tc.session }()
+	if tc.lc != nil {
+		tc.lc.Debugf("ascii-tcp %q session wait %s", deviceName, time.Since(queued))
+	}
+	if err := tc.ensureConnected(ctx); err != nil {
+		return fmt.Errorf("no command sent: %w", err)
+	}
+	return fn(ctx, tc)
 }
 
 func (tc *tcpClient) maintainConnection() {
@@ -445,7 +512,7 @@ func (tc *tcpClient) maintainConnection() {
 		}
 
 		if !tc.isConnected() {
-			if err := tc.tryDial(); err != nil {
+			if err := tc.tryDial(tc.ctx); err != nil {
 				if tc.ctx.Err() != nil {
 					return
 				}
@@ -472,7 +539,7 @@ func (tc *tcpClient) maintainConnection() {
 	}
 }
 
-func (tc *tcpClient) ensureConnected() error {
+func (tc *tcpClient) ensureConnected(ctx context.Context) error {
 	tc.stateMu.Lock()
 	if tc.closed {
 		tc.stateMu.Unlock()
@@ -491,12 +558,14 @@ func (tc *tcpClient) ensureConnected() error {
 	if !lastFail.IsZero() && time.Since(lastFail) < tc.reconnectInterval {
 		return fmt.Errorf("device %q not connected (reconnecting every %s): %w", tc.name, tc.reconnectInterval, lastErr)
 	}
-	return tc.tryDial()
+	return tc.tryDial(ctx)
 }
 
-func (tc *tcpClient) tryDial() error {
-	tc.dialMu.Lock()
-	defer tc.dialMu.Unlock()
+func (tc *tcpClient) tryDial(ctx context.Context) error {
+	if err := acquire(ctx, tc.dialSlot); err != nil {
+		return err
+	}
+	defer func() { <-tc.dialSlot }()
 
 	tc.stateMu.Lock()
 	if tc.closed {
@@ -514,8 +583,11 @@ func (tc *tcpClient) tryDial() error {
 		Timeout:   time.Duration(tc.cfg.TimeoutMs) * time.Millisecond,
 		KeepAlive: tcpKeepAliveInterval,
 	}
-	conn, err := dialer.DialContext(tc.ctx, "tcp", addr)
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		wrapped := fmt.Errorf("dial %s %s: %w", protocolName, addr, err)
 		tc.stateMu.Lock()
 		tc.lastDialFail = time.Now()
@@ -543,36 +615,49 @@ func (tc *tcpClient) tryDial() error {
 	return nil
 }
 
-// exchange sends one command and reads one terminated reply line.
-// Any failure, including a reply that does not arrive within TimeoutMs, closes the TCP
-// connection. A late reply can then never be read as the answer to a later command:
-// it would arrive on the old connection, which no longer exists.
-func (tc *tcpClient) exchange(command string) (string, error) {
+// The session owner consumes both an optional interim reply and the terminal reply
+// on the same socket, within a single exchange deadline.
+func (tc *tcpClient) exchange(ctx context.Context, command string, pending *regexp.Regexp) (string, error) {
+	start := time.Now()
+	if tc.lc != nil {
+		defer func() { tc.lc.Debugf("ascii-tcp %q exchange duration %s", tc.name, time.Since(start)) }()
+	}
+	deadline := start.Add(time.Duration(tc.cfg.TimeoutMs) * time.Millisecond)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	if !deadline.After(start) {
+		return "", fmt.Errorf("command not sent: %w", context.DeadlineExceeded)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("command not sent: %w", err)
+	}
 	conn, reader, err := tc.snapshotConn()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("command not sent: %w", err)
 	}
-
-	timeout := time.Duration(tc.cfg.TimeoutMs) * time.Millisecond
-	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+	if err := conn.SetDeadline(deadline); err != nil {
 		tc.dropConn(conn)
-		return "", err
+		return "", fmt.Errorf("command not sent: %w", err)
 	}
-
-	payload := command + tc.cfg.Terminator
-	if _, err := conn.Write([]byte(payload)); err != nil {
+	if _, err := conn.Write([]byte(command + tc.cfg.Terminator)); err != nil {
 		tc.dropConn(conn)
-		return "", err
+		return "", fmt.Errorf("send failed, instrument outcome unknown: %w", err)
 	}
-
 	line, err := readLineWithTerm(reader, tc.cfg.Terminator)
+	if err == nil && pending != nil && pending.MatchString(line) {
+		interim := line
+		line, err = readLineWithTerm(reader, tc.cfg.Terminator)
+		if err == nil && pending.MatchString(line) {
+			err = fmt.Errorf("repeated interim reply %q", line)
+		}
+		if err != nil {
+			err = fmt.Errorf("waiting for final reply after %q: %w", interim, err)
+		}
+	}
 	if err != nil {
 		tc.dropConn(conn)
-		if isTimeoutErr(err) {
-			// Never auto-resend: the device may have acted on the command.
-			return "", fmt.Errorf("no reply within %d ms; connection closed so a late reply cannot be taken as the answer to another command: %w", tc.cfg.TimeoutMs, err)
-		}
-		return "", err
+		return "", fmt.Errorf("incomplete reply, connection closed, instrument outcome unknown: %w", err)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return line, nil
@@ -648,11 +733,6 @@ func (tc *tcpClient) logWarn(msg string, args ...any) {
 	if tc.lc != nil {
 		tc.lc.Warnf(msg, args...)
 	}
-}
-
-func isTimeoutErr(err error) bool {
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func containsWriteTerminator(s, term string) bool {
@@ -893,14 +973,19 @@ func parseASCIIConfig(protocols map[string]models.ProtocolProperties) (asciiConf
 		return asciiConfig{}, err
 	}
 	timeoutMs, err := propToInt(props["TimeoutMs"], defaultTimeoutMs)
-	if err != nil || timeoutMs <= 0 {
+	if err != nil || timeoutMs <= 0 || int64(timeoutMs) > math.MaxInt64/int64(time.Millisecond) {
 		return asciiConfig{}, fmt.Errorf("invalid %s TimeoutMs: %v", protocolName, props["TimeoutMs"])
 	}
+	requestMs, err := propToInt(props["RequestTimeoutMs"], max(defaultRequestTimeoutMs, timeoutMs))
+	if err != nil || requestMs <= 0 || int64(requestMs) > math.MaxInt64/int64(time.Millisecond) {
+		return asciiConfig{}, fmt.Errorf("invalid %s RequestTimeoutMs: %v", protocolName, props["RequestTimeoutMs"])
+	}
 	return asciiConfig{
-		Host:       host,
-		Port:       port,
-		Terminator: term,
-		TimeoutMs:  timeoutMs,
+		RequestTimeoutMs: requestMs,
+		Host:             host,
+		Port:             port,
+		Terminator:       term,
+		TimeoutMs:        timeoutMs,
 	}, nil
 }
 

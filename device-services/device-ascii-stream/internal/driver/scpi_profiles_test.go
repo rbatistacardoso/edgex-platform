@@ -34,6 +34,13 @@ func (m *mockSCPI) handle(line string) string {
 	for _, part := range strings.Split(line, ";") {
 		part = strings.TrimSpace(part)
 		switch {
+		case part == ":SYST:ERR?":
+			reply := m.state["queuedError"]
+			delete(m.state, "queuedError")
+			if reply == "" {
+				reply = `+0,"No error"`
+			}
+			replies = append(replies, reply)
 		case part == "*OPC?":
 			replies = append(replies, "1")
 		case strings.HasSuffix(part, "?"):
@@ -172,7 +179,10 @@ func (h *scpiHarness) mustWrite(name string, value any, wantLine string) {
 		h.t.Fatalf("write %s=%v: %v", name, value, err)
 	}
 	lines := h.inst.received()
-	if got := lines[len(lines)-1]; got != wantLine {
+	if len(lines) < 2 || lines[len(lines)-1] != ":SYST:ERR?" {
+		h.t.Fatalf("missing SCPI verification after %s", name)
+	}
+	if got := lines[len(lines)-2]; got != wantLine {
 		h.t.Fatalf("write %s=%v sent %q, want %q", name, value, got, wantLine)
 	}
 }
@@ -270,6 +280,12 @@ func TestRSSML01Profile(t *testing.T) {
 	h.mustWrite("OutputEnbl-Sel", false, ":POW:ALC:STAT 0;*OPC?")
 	h.mustWrite("Reset-Cmd", true, "*RST;*CLS;*OPC?")
 	h.mustRefuse("Reset-Cmd", false)
+	h.inst.mu.Lock()
+	h.inst.state["queuedError"] = `-222,"Data out of range"`
+	h.inst.mu.Unlock()
+	if err := h.write("Frequency-SP", 2.5e8); err == nil || !strings.Contains(err.Error(), "-222") {
+		t.Fatalf("OPC followed by a queued error must fail: %v", err)
+	}
 
 	if v, _ := h.read("FreqEnbl-Sts")[0].BoolValue(); !v {
 		t.Fatalf("FreqEnbl-Sts = false after writing true")

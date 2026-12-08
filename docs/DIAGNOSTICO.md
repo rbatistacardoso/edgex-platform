@@ -71,6 +71,20 @@ Se o evento aparece internamente e falta no destino, confira o endereço configu
 
 **Equipamentos Modbus.** Se a porta responder mas a leitura falhar, confira no cadastro o `UnitID`, que identifica a unidade à qual o pedido se destina. Confira também a unidade de tempo: o campo `Timeout` do Modbus está em segundos. Os outros dois drivers usam `TimeoutMs`, em milissegundos.
 
+## Como verificar se o conversor serial entrega uma resposta antiga após a reconexão?
+
+Use o conversor de bancada em modo TCP transparente e ligue sua porta serial a um adaptador USB–serial no computador Linux. O teste executa o driver no computador e usa o adaptador para representar o instrumento. Ajuste a velocidade, a paridade e a interface aos dois lados do enlace. O exemplo usa 9600 baud e 8N1. Substitua o endereço e a porta pelos do conversor de bancada.
+
+```bash
+cd device-services/device-ascii-stream
+export ASCII_BENCH_TTY=/dev/ttyUSB0
+export ASCII_BENCH_ENDPOINT=192.0.2.10:4001
+stty -F "$ASCII_BENCH_TTY" raw -echo 9600 cs8 -parenb -cstopb -crtscts
+go test -v -count=1 ./internal/driver -run '^TestBenchSerialConverterLateReply$'
+```
+
+O driver pede `P1` e espera 500 ms. O instrumento simulado responde `1` depois de 750 ms, enquanto o driver já tenta ler `P2` em outra conexão. O teste passa quando `P1` vence e `P2` recebe `2`. Se `P2` receber `1`, o conversor encaminhou a resposta do pedido anterior. Nesse caso, valide o comportamento de descarte ou ressincronização oferecido pelo modelo antes de usar a reconexão para retomar a coleta. Registre modelo, firmware, configuração e resultado. Um erro de comunicação serial ou um segundo timeout deixa o ensaio inconclusivo.
+
 ## Como perceber quando um equipamento fica indisponível?
 
 O SDK dos drivers pode marcar um equipamento como `DOWN` depois de falhas consecutivas e voltar a testá-lo após um intervalo. Isso permite alertar pelo estado do cadastro. Confira a configuração efetiva antes de usar `UP` como sinal de comunicação. Com o acompanhamento desativado, um instrumento desconectado pode continuar aparecendo como disponível.

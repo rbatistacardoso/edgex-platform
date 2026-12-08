@@ -28,7 +28,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "P1"
-      readRegex: '^\s*(\S+)\s*$'
+      readRegex: &pressureReply '^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?|(?:HI>|LO<|AA_)E[+-]\d+|HI|LO|HV_OFF!|FIL_OFF!|WAIT|PROTECT!|CONTROL!|NOGAUGE!|MISCONN!|NEGATIV!|LowEmis!)\s*$'
     properties:
       valueType: "String"
       readWrite: "R"
@@ -38,7 +38,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "P2"
-      readRegex: '^\s*(\S+)\s*$'
+      readRegex: *pressureReply
     properties:
       valueType: "String"
       readWrite: "R"
@@ -48,7 +48,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "P3"
-      readRegex: '^\s*(\S+)\s*$'
+      readRegex: *pressureReply
     properties:
       valueType: "String"
       readWrite: "R"
@@ -58,7 +58,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "P4"
-      readRegex: '^\s*(\S+)\s*$'
+      readRegex: *pressureReply
     properties:
       valueType: "String"
       readWrite: "R"
@@ -68,7 +68,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "P5"
-      readRegex: '^\s*(\S+)\s*$'
+      readRegex: *pressureReply
     properties:
       valueType: "String"
       readWrite: "R"
@@ -79,7 +79,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "PZ"
-      readRegex: '^\s*(\S+)'
+      readRegex: '^\s*(\S+)(?:\s+\S+){4}\s*$'
     properties:
       valueType: "String"
       readWrite: "R"
@@ -89,7 +89,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "PZ"
-      readRegex: '^\s*(?:\S+\s+){1}(\S+)'
+      readRegex: '^\s*(?:\S+\s+){1}(\S+)(?:\s+\S+){3}\s*$'
     properties:
       valueType: "String"
       readWrite: "R"
@@ -99,7 +99,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "PZ"
-      readRegex: '^\s*(?:\S+\s+){2}(\S+)'
+      readRegex: '^\s*(?:\S+\s+){2}(\S+)(?:\s+\S+){2}\s*$'
     properties:
       valueType: "String"
       readWrite: "R"
@@ -109,7 +109,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "PZ"
-      readRegex: '^\s*(?:\S+\s+){3}(\S+)'
+      readRegex: '^\s*(?:\S+\s+){3}(\S+)(?:\s+\S+){1}\s*$'
     properties:
       valueType: "String"
       readWrite: "R"
@@ -119,7 +119,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "PZ"
-      readRegex: '^\s*(?:\S+\s+){4}(\S+)'
+      readRegex: '^\s*(?:\S+\s+){4}(\S+)\s*$'
     properties:
       valueType: "String"
       readWrite: "R"
@@ -130,7 +130,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "C1"
-      readRegex: '^\s*(\S+)\s*$'
+      readRegex: *pressureReply
     properties:
       valueType: "String"
       readWrite: "R"
@@ -140,7 +140,7 @@ deviceResources:
     isHidden: false
     attributes:
       readCommand: "C2"
-      readRegex: '^\s*(\S+)\s*$'
+      readRegex: *pressureReply
     properties:
       valueType: "String"
       readWrite: "R"
@@ -407,7 +407,8 @@ deviceResources:
     isHidden: false
     attributes:
       writeTemplate: '{{if .}}ECC1{{else}}XCC1{{end}}'
-      writeAckRegex: '^(?:OK|PENDING)$'
+      writePendingRegex: '^PENDING$'
+      writeAckRegex: '^OK$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -417,7 +418,8 @@ deviceResources:
     isHidden: false
     attributes:
       writeTemplate: '{{if .}}ECC2{{else}}XCC2{{end}}'
-      writeAckRegex: '^(?:OK|PENDING)$'
+      writePendingRegex: '^PENDING$'
+      writeAckRegex: '^OK$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -427,7 +429,8 @@ deviceResources:
     isHidden: false
     attributes:
       writeTemplate: '{{if .}}ECC4{{else}}XCC4{{end}}'
-      writeAckRegex: '^(?:OK|PENDING)$'
+      writePendingRegex: '^PENDING$'
+      writeAckRegex: '^OK$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -440,7 +443,8 @@ deviceResources:
     isHidden: false
     attributes:
       writeTemplate: '{{if .}}EFIL1{{else}}XFIL1{{end}}'
-      writeAckRegex: '^(?:OK|PENDING)$'
+      writePendingRegex: '^PENDING$'
+      writeAckRegex: '^OK$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -450,7 +454,8 @@ deviceResources:
     isHidden: false
     attributes:
       writeTemplate: '{{if .}}EFIL2{{else}}XFIL2{{end}}'
-      writeAckRegex: '^(?:OK|PENDING)$'
+      writePendingRegex: '^PENDING$'
+      writeAckRegex: '^OK$'
     properties:
       valueType: "Bool"
       readWrite: "W"

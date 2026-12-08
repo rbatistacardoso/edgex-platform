@@ -27,7 +27,7 @@ edgex-config-sync sync       # (default) Validate, wait for EdgeX, upload used p
 - Driver contracts:
   - `device-modbus`: `primaryTable`, `startingAddress` (`0-65535` with optional bit index `0-15`), `modbus-tcp`/`modbus-rtu` protocol fields.
   - `device-ethernetip`: `tagName`, supported `valueType` (`Bool`, `Int16`, `Int32`, `Float32`), `ethernetip` protocol fields (`Host`, `Port`, `Slot` `0-255`, `TimeoutMs`).
-  - `device-ascii-stream`: `readCommand`, optional compilable `readRegex`, `writeTemplate` (`{value}`, Go `text/template`, or literal command), optional compilable `writeAckRegex`, `ascii-tcp` protocol fields (`Host`, `Port`, `Terminator`, `TimeoutMs`).
+  - `device-ascii-stream`: `readCommand`, optional compilable `readRegex`, `writeTemplate` (`{value}`, Go `text/template`, or literal command), optional `writeAckRegex` for the final reply, `writePendingRegex` for an interim reply, paired `writeVerifyCommand` and `writeVerifyRegex` for a follow-up query, and `ascii-tcp` protocol fields (`Host`, `Port`, `Terminator`, `TimeoutMs`, `RequestTimeoutMs`).
 - Device list: unique names, known `profileName`, allowed `serviceName`, `OT_NETWORKS` CIDR check, positive `autoEvents` intervals referencing only read-only (`R`) resources or commands.
 
 During `sync`, only profiles referenced by `devices.yaml` are structurally validated and uploaded, so an unrelated catalog edit cannot block a gateway. Devices created or updated receive the `fleet-managed` label; removing an entry from `devices.yaml` deletes only `fleet-managed` devices.

@@ -2,6 +2,8 @@ package driver
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -105,7 +107,7 @@ func TestSemicolonFFExchange(t *testing.T) {
 			}
 		}
 	}()
-	if got, err := tc.exchange("SET OFF"); err != nil || got != "OFF;F?" {
+	if got, err := tc.exchange(context.Background(), "SET OFF", nil); err != nil || got != "OFF;F?" {
 		t.Fatalf("first reply = %q, %v", got, err)
 	}
 	if got := <-wire; got != "SET OFF;FF" {
@@ -675,5 +677,100 @@ func TestRejectsNonFiniteFloatsAndFractionalInts(t *testing.T) {
 	}
 	if _, err := propToInt(float64(502.5), 0); err == nil {
 		t.Error("propToInt(502.5) should fail")
+	}
+}
+
+// A connected device without a reconnect supervisor lets these tests control
+// every byte and hold the session independently of the network scheduler.
+func pipeDevice(t *testing.T, timeout, requestTimeout int) (*Driver, *tcpClient, net.Conn, map[string]models.ProtocolProperties) {
+	t.Helper()
+	protocols := map[string]models.ProtocolProperties{"ascii-tcp": {
+		"Host": "localhost", "Port": 1234, "Terminator": "CR", "TimeoutMs": timeout, "RequestTimeoutMs": requestTimeout,
+	}}
+	cfg, err := parseASCIIConfig(protocols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, peer := net.Pipe()
+	t.Cleanup(func() { conn.Close(); peer.Close() })
+	tc := &tcpClient{name: "test", cfg: cfg, ctx: context.Background(), conn: conn,
+		reader: bufio.NewReader(conn), session: make(chan struct{}, 1)}
+	d := NewDriver()
+	d.clients[tc.name] = tc
+	return d, tc, peer, protocols
+}
+
+func TestRequestExpiresWaitingForSession(t *testing.T) {
+	drv, tc, peer, protocols := pipeDevice(t, 1000, 60)
+	tc.session <- struct{}{}
+	req := dsModels.CommandRequest{DeviceResourceName: "set", Type: common.ValueTypeBool, Attributes: map[string]any{"writeTemplate": "SET"}}
+	cv, _ := dsModels.NewCommandValue("set", common.ValueTypeBool, true)
+	err := drv.HandleWriteCommands(tc.name, protocols, []dsModels.CommandRequest{req}, []*dsModels.CommandValue{cv})
+	<-tc.session
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "no command sent") {
+		t.Fatalf("queued write: %v", err)
+	}
+	go func() {
+		r := bufio.NewReader(peer)
+		line, _ := r.ReadString('\r')
+		fmt.Fprint(peer, line)
+	}()
+	vals, err := drv.HandleReadCommands(tc.name, protocols, []dsModels.CommandRequest{{
+		DeviceResourceName: "value", Type: common.ValueTypeString, Attributes: map[string]any{"readCommand": "NEXT"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, _ := vals[0].StringValue(); value != "NEXT" {
+		t.Fatalf("unexpected queued command: %q", value)
+	}
+}
+
+type deadlineRecorder struct {
+	net.Conn
+	deadlines []time.Time
+}
+
+func (c *deadlineRecorder) SetDeadline(end time.Time) error {
+	if !end.IsZero() {
+		c.deadlines = append(c.deadlines, end)
+	}
+	return c.Conn.SetDeadline(end)
+}
+
+func TestWriteBatchUsesOneDeadlineAndReportsPartialCompletion(t *testing.T) {
+	drv, tc, peer, protocols := pipeDevice(t, 3000, 200)
+	rec := &deadlineRecorder{Conn: tc.conn}
+	tc.conn = rec
+	go func() {
+		r := bufio.NewReader(peer)
+		for _, reply := range []string{"OK\r", "PENDING\r"} {
+			if _, err := r.ReadString('\r'); err != nil {
+				return
+			}
+			if _, err := io.WriteString(peer, reply); err != nil {
+				return
+			}
+		}
+	}()
+	var reqs []dsModels.CommandRequest
+	var params []*dsModels.CommandValue
+	for _, name := range []string{"first", "second", "third"} {
+		reqs = append(reqs, dsModels.CommandRequest{DeviceResourceName: name, Type: common.ValueTypeBool,
+			Attributes: map[string]any{"writeTemplate": name, "writeAckRegex": "^OK$", "writePendingRegex": "^PENDING$"}})
+		cv, _ := dsModels.NewCommandValue(name, common.ValueTypeBool, true)
+		params = append(params, cv)
+	}
+	err := drv.HandleWriteCommands(tc.name, protocols, reqs, params)
+	for _, msg := range []string{"second", "1 of 3", "1 subsequent", "PENDING", "outcome unknown"} {
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Fatalf("missing %q in batch failure: %v", msg, err)
+		}
+	}
+	if tc.isConnected() {
+		t.Fatal("socket with missing final acknowledgement retained")
+	}
+	if len(rec.deadlines) != 2 || !rec.deadlines[0].Equal(rec.deadlines[1]) {
+		t.Fatalf("batch deadlines: %v", rec.deadlines)
 	}
 }

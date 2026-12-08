@@ -20,6 +20,7 @@
 # refuses ";". A refused value fails the write before anything is sent.
 # Minimum/maximum are the IOC's DRVL/DRVH. Units are the IOC's EGU (PRBSBitRate-SP fixed to bps).
 #
+# After completion the driver queries the error queue once and requires error code zero.
 # Differences from the IOC, on purpose:
 # - Enum resources carry the SCPI short form (SIN, LIN, PN7...) instead of the IOC's display names.
 # - ClearMemory-Cmd only acts on true; false is refused instead of clearing volatile memory.
@@ -50,6 +51,8 @@ deviceResources:
     attributes:
       writeTemplate: 'OUTPut1 {{if .}}ON{{else}}OFF{{end}};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -70,6 +73,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{if eq . "SIN" "SQU" "TRI" "RAMP" "PULS" "PRBS" "NOIS" "ARB" "DC"}}SOURce1:FUNCtion {{.}};*OPC?{{else}}{{slice "allowed: SIN SQU TRI RAMP PULS PRBS NOIS ARB DC" 99}}{{end}}'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "String"
       readWrite: "W"
@@ -90,6 +95,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:SWEep:STATe {{if .}}ON{{else}}OFF{{end}};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -110,6 +117,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{if eq . "LIN" "LOG"}}SOURce1:SWEep:SPACing {{.}};*OPC?{{else}}{{slice "allowed: LIN LOG" 99}}{{end}}'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "String"
       readWrite: "W"
@@ -130,6 +139,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{if eq . "PN7" "PN9" "PN11" "PN15" "PN20" "PN23"}}SOURce1:FUNCtion:PRBS:DATA {{.}};*OPC?{{else}}{{slice "allowed: PN7 PN9 PN11 PN15 PN20 PN23" 99}}{{end}}'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "String"
       readWrite: "W"
@@ -150,6 +161,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{$s := .}}{{range $i := len $s}}{{$c := index $s $i}}{{if or (lt $c 32) (eq $c 34 127)}}{{slice "quotes and control characters are not allowed" 99}}{{end}}{{end}}SOURce1:FUNCtion:ARBitrary "{{$s}}";*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "String"
       readWrite: "W"
@@ -170,6 +183,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{$s := .}}{{range $i := len $s}}{{$c := index $s $i}}{{if or (lt $c 32) (eq $c 34 127)}}{{slice "quotes and control characters are not allowed" 99}}{{end}}{{end}}MMEMory:LOAD:DATA1 "{{$s}}";*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "String"
       readWrite: "W"
@@ -180,6 +195,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{$s := .}}{{range $i := len $s}}{{$c := index $s $i}}{{if or (lt $c 32) (eq $c 34 127)}}{{slice "quotes and control characters are not allowed" 99}}{{end}}{{end}}MMEMory:STOR:DATA1 "{{$s}}";*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "String"
       readWrite: "W"
@@ -190,6 +207,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{$s := .}}{{range $i := len $s}}{{if eq (index $s $i) 59}}{{slice "\";\" is not allowed" 99}}{{end}}{{end}}SOURce1:DATA:ARBitrary {{$s}};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "String"
       readWrite: "W"
@@ -200,6 +219,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{if .}}DATA:VOLatile:CLEar;*OPC?{{else}}{{slice "write true to clear" 99}}{{end}}'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -210,6 +231,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FREQuency {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -234,6 +257,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FREQuency:STARt {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -258,6 +283,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FREQuency:STOP {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -282,6 +309,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:SWEep:TIME {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -306,6 +335,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:SWEep:HTIMe {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -330,6 +361,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:SWEep:RTIMe {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -354,6 +387,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:VOLT {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -378,6 +413,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:VOLT:OFFSet {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -402,6 +439,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:PHASe {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -426,6 +465,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:SQUare:DCYCle {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -450,6 +491,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:RAMP:SYMMetry {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -474,6 +517,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:PULSe:WIDTh {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -498,6 +543,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:PULSe:TRANsition:LEADing {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -522,6 +569,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:PULSe:TRANsition:TRAiling {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -546,6 +595,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:PRBS:BRATe {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -570,6 +621,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:PRBS:TRANsition {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -594,6 +647,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:NOISe:BANDwidth {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -618,6 +673,8 @@ deviceResources:
     attributes:
       writeTemplate: 'SOURce1:FUNCtion:ARBitrary:SRATe {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"

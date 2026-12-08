@@ -4,9 +4,11 @@ O SML01 gera sinais de radiofrequência de 9 kHz a 1,1 GHz. Ele recebe comandos 
 
 ## Como saber que um ajuste terminou?
 
-Um comando de ajuste SCPI normalmente deixa o gerador em silêncio. Como o driver aguarda uma linha de resposta, o [perfil do SML01](../../../dev/profiles/rs-sml01.yaml) acrescenta `;*OPC?` ao ajuste. Essa pergunta pede ao instrumento que confirme o fim da operação. Quando chega a resposta `1`, o driver pode concluir a escrita.
+Um comando de ajuste SCPI normalmente deixa o gerador em silêncio. Como o driver aguarda uma linha de resposta, o [perfil do SML01](../../../dev/profiles/rs-sml01.yaml) acrescenta `;*OPC?` ao ajuste. Essa pergunta pede ao instrumento que confirme o fim da operação. Quando chega a resposta `1`, o driver pode consultar a fila de erros.
 
 O perfil cobre os 14 recursos usados pelo [IOC EPICS do SML01](https://gitlab.cnpem.br/aro/device-iocs/sml01-epics-ioc). Os nomes correspondem às variáveis do IOC. Os sufixos `-SP`, `-Sel` e `-Cmd` identificam escritas. `-RB`, `-Sts` e `-Cte` identificam leituras. Para acompanhar as leituras em conjunto, agende o comando `AllReadbacks`.
+
+O driver mantém a sessão reservada e envia `:SYST:ERR?` após receber `1`. O código zero conclui a escrita. Outro código aparece na mensagem de erro junto com a descrição do instrumento. Essa consulta consome a entrada mais antiga da fila, que também pode ter sido gerada por um comando anterior. Para conferir o valor efetivamente aplicado, consulte o recurso de leitura correspondente ao ajuste.
 
 ## O que conferir ao migrar do IOC?
 

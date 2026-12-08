@@ -15,6 +15,7 @@
 # Every write therefore ends with ";*OPC?", which makes the instrument answer "1" once the command has
 # finished (the synchronization the SML manual itself shows), checked by writeAckRegex.
 #
+# After completion the driver queries the error queue once and requires error code zero.
 # Differences from the IOC, on purpose:
 # - The IOC's "@init" (":AM:STAT OFF" and ":POW:ALC:STAT OFF" when the IOC starts) is not reproduced:
 #   EdgeX never writes to the instrument on its own.
@@ -48,6 +49,8 @@ deviceResources:
     attributes:
       writeTemplate: '{{if .}}*RST;*CLS;*OPC?{{else}}{{slice "write true to reset" 99}}{{end}}'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -58,6 +61,8 @@ deviceResources:
     attributes:
       writeTemplate: ':AM:DEPT {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -80,6 +85,8 @@ deviceResources:
     attributes:
       writeTemplate: ':SOUR:FREQ {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -102,6 +109,8 @@ deviceResources:
     attributes:
       writeTemplate: ':AM:STAT {{if .}}1{{else}}0{{end}};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Bool"
       readWrite: "W"
@@ -122,6 +131,8 @@ deviceResources:
     attributes:
       writeTemplate: ':POW:LEV:IMM {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -144,6 +155,8 @@ deviceResources:
     attributes:
       writeTemplate: ':POW:LIM:AMP {value};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Float64"
       readWrite: "W"
@@ -166,6 +179,8 @@ deviceResources:
     attributes:
       writeTemplate: ':POW:ALC:STAT {{if .}}1{{else}}0{{end}};*OPC?'
       writeAckRegex: '^1$'
+      writeVerifyCommand: ':SYST:ERR?'
+      writeVerifyRegex: '^\s*\+?0\s*,\s*"[^"]*"\s*$'
     properties:
       valueType: "Bool"
       readWrite: "W"

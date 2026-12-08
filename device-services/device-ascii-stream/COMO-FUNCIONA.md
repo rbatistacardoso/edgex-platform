@@ -57,7 +57,7 @@ sequenceDiagram
 
 4. **O driver pega a conexão daquele equipamento.** Cada equipamento tem uma conexão TCP própria que fica aberta o tempo todo, como uma ligação telefônica que não se desliga entre uma pergunta e outra. Se alguém mudou o endereço do equipamento, a conexão antiga é encerrada e uma nova é aberta.
 
-5. **Espera a vez.** Cada equipamento tem uma **fila de um lugar só**: enquanto uma conversa com ele está em andamento, qualquer outra para o mesmo equipamento espera. Pense em duas pessoas falando ao mesmo tempo no mesmo telefone: as perguntas se misturam e ninguém sabe qual resposta é de quem. A fila garante que é sempre "pergunta, resposta, próxima pergunta". Como a fila é por equipamento, equipamentos diferentes conversam em paralelo: um instrumento lento não atrasa os outros. (No código, essa fila é o `opMu`.)
+5. **Espera a vez.** Uma leitura agendada e uma escrita para o mesmo instrumento compartilham a sessão. O driver atende um pedido de cada vez. O prazo `RequestTimeoutMs` inclui a espera na fila, a conexão e todas as trocas do lote. Quando esse prazo vence na fila, o driver devolve erro antes de enviar o comando. Cada troca também tem seu próprio limite, `TimeoutMs`.
 
 6. **Confere se está conectado.** Se a conexão caiu e a última tentativa de reconectar falhou há menos de 5 segundos, o driver desiste na hora e devolve "equipamento desconectado". Sem isso, cada leitura agendada ficaria esperando o tempo máximo toda vez, e o sistema ficaria lento sem motivo. Se a conexão caiu mas não houve falha recente, ele simplesmente liga de novo.
 
@@ -84,16 +84,25 @@ sequenceDiagram
     Note over D: Espera a vez
     D->>I: SET 5 + delimitador
     I-->>D: Uma resposta terminada (sempre lida)
-    opt O profile define a resposta esperada
+    opt A resposta é provisória
+        I-->>D: Confirmação final na mesma conexão
+    end
+    opt O perfil define a resposta esperada
         D->>D: Confere se a resposta bate, senão é erro
     end
-    D-->>E: OK ou erro (nunca reenvia sozinho)
+    opt O perfil pede verificação
+        D->>I: Consulta de verificação
+        I-->>D: Estado ou código de erro
+    end
+    D-->>E: Resultado da escrita
 ```
 
 É parecida com a leitura, com três cuidados a mais:
 - O comando é **montado** a partir de um modelo. Por exemplo, `SET {value}` vira `SET 5` quando você escreve 5.
 - Se o valor ou comando montado contiver CR, LF ou o delimitador configurado (como `;FF`), o driver **recusa**. Do contrário, alguém poderia esconder um segundo comando dentro do valor.
 - O driver **nunca reenvia** uma escrita sozinho. Se ele mandou "ligar relé" e a resposta não veio, não dá para saber se o instrumento recebeu. Repetir às cegas pode ser perigoso, então essa decisão fica com quem pediu.
+
+O perfil do MKS 937A identifica `PENDING` como resposta provisória e exige `OK` para concluir a escrita. Nos geradores SCPI, o driver recebe `1` de `*OPC?` e consulta a fila de erros na mesma sessão. Se um ajuste do lote falhar, a mensagem identifica o recurso, quantas escritas terminaram e quantas ficaram por executar.
 
 ## A conexão
 

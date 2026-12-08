@@ -4,6 +4,8 @@ O 33521A é um gerador de funções e formas de onda arbitrárias de um canal, a
 
 O [perfil do 33521A](../../../dev/profiles/agilent-33521a.yaml) descreve 53 recursos com os nomes usados no [IOC EPICS](https://gitlab.cnpem.br/aro/device-iocs/agilent33521a-epics-ioc). O comando `AllReadbacks` reúne 24 leituras em um pedido ao EdgeX. As escritas acrescentam `;*OPC?` para que o instrumento confirme o fim da operação com `1`, como no [gerador SML01](../rs-sml01/README.md).
 
+O driver mantém a sessão reservada e envia `:SYST:ERR?` após receber `1`. O código zero conclui a escrita. Outro código aparece na mensagem de erro junto com a descrição do instrumento. Essa consulta consome a entrada mais antiga da fila, que também pode ter sido gerada por um comando anterior. Para conferir o valor efetivamente aplicado, consulte o recurso de leitura correspondente ao ajuste.
+
 ## Como o perfil trata o valor de um ajuste?
 
 No protocolo SCPI, um ponto e vírgula separa dois comandos na mesma linha. Por isso o perfil confere a entrada antes de montar o texto que o instrumento vai receber.

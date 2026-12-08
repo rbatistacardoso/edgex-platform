@@ -1,6 +1,6 @@
 # device-ascii-stream
 
-EdgeX v4 device service for instruments that talk plain text over TCP: the service sends one command line, the instrument answers with one line. Nothing about a specific instrument is hard-coded. Each device profile says, per resource, which command to send and how to pull the value out of the reply (a regular expression), or how to build a write command (a template).
+EdgeX v4 device service for instruments that talk plain text over TCP: the service sends a command and reads the instrument’s delimited reply. A profile can also describe an interim acknowledgement or a follow-up query. Nothing about a specific instrument is hard-coded. Each device profile says, per resource, which command to send and how to pull the value out of the reply (a regular expression), or how to build a write command (a template).
 
 Protocol name in device definitions: `ascii-tcp`.
 
@@ -13,7 +13,8 @@ This file is the technical reference. For a plain-language explanation in Portug
 | `Host` | yes | | Instrument (or serial-to-TCP gateway) address |
 | `Port` | yes | | TCP port |
 | `Terminator` | no | `CRLF` | Delimiter used both ways: `CRLF`, `LF`, `CR`, or `SEMICOLON_FF` (literal ASCII `;FF`) |
-| `TimeoutMs` | no | `2000` | How long to wait for a reply, and for a connection attempt |
+| `TimeoutMs` | no | `2000` | Time limit for one connection attempt or one exchange, including any interim reply |
+| `RequestTimeoutMs` | no | Greater of `30000` and `TimeoutMs` | Total budget in milliseconds shared by session wait, dialing and all exchanges in the EdgeX request |
 
 Leave the delimiter out of commands and templates: the driver appends it before sending and strips it from replies before applying a regex. With `SEMICOLON_FF`, `OFF` and `;F` are payload; only the full `;FF` sequence ends a reply.
 
@@ -24,9 +25,12 @@ Leave the delimiter out of commands and templates: the driver appends it before 
 | `readCommand` | read, required | Text sent to the instrument, e.g. `P1` |
 | `readRegex` | read, optional | Regular expression applied to the reply. The first capture group is the value; with no group, the whole match; with no regex, the whole line |
 | `writeTemplate` | write, required | Command to send. `{value}` is replaced by the value, or use a Go template such as `SET {{printf "%.2e" .}}` |
-| `writeAckRegex` | write, optional | The instrument's reply must match it, otherwise the write is reported as failed |
+| `writeAckRegex` | write, optional | Pattern for a successful terminal reply. Omitting this accepts any complete reply line |
+| `writePendingRegex` | write, optional | An interim reply matching this pattern tells the driver to read one more line on the same socket. Requires `writeAckRegex` |
+| `writeVerifyCommand` | write, optional | Literal query sent after acknowledgement while the driver still owns the session |
+| `writeVerifyRegex` | write, required with `writeVerifyCommand` | Pattern for a successful response to the verification query |
 
-Example from [mks-937a.yaml](../../dev/profiles/mks-937a.yaml): `Channel1Pressure` sends `P1`, the gauge answers `1.20E-05`, and `^\s*(\S+)\s*$` keeps that text as the value.
+The MKS 937A profile sends `P1` for `Channel1Pressure`. Its expression accepts a pressure such as `1.20E-05` and documented channel states such as `NOGAUGE!`. A stray `OK` fails the read. [MKS 937A profile](../../dev/profiles/mks-937a.yaml)
 
 ## Value or status: use String
 
@@ -43,10 +47,13 @@ Reads:
 
 Writes:
 - A value or a built command containing CR, LF, or the configured delimiter is refused, so a value cannot inject a second command.
-- One reply line is always read, even without `writeAckRegex`.
+- An interim reply and its terminal acknowledgement share one exchange deadline. A missing terminal reply closes the socket and leaves the write outcome unknown.
+- A verification query uses the remaining request budget, capped by `TimeoutMs`. The SML01 and 33521A profiles query `:SYST:ERR?` after `*OPC?` and require error code zero. This consumes one entry from the instrument’s error queue, which may include errors from earlier commands.
+- When a batch fails, the error names the failing resource and counts the completed and skipped operations. Earlier writes may already have taken effect.
 - Writes are never resent automatically; retrying is the caller's decision.
 
 Connection:
+- At debug level, `session wait` measures time waiting for exclusive access and `exchange duration` measures time spent sending a command and receiving its reply. A request that expires in the queue sends no command.
 - One long-lived TCP connection per device. A background task reconnects every 5 s while it is down; while the last attempt failed less than 5 s ago, requests fail at once instead of waiting for another timeout.
 - A reply that does not arrive within `TimeoutMs` closes the connection, and the next request reconnects. A late reply can therefore never be taken as the answer to another command: it would arrive on a connection that no longer exists. The command is not resent.
 - The connection is also closed when the instrument closes it, the network resets it, or sending fails.

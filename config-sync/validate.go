@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -207,6 +208,14 @@ func validate(cat Catalog, devices []DeviceSpec, opts ValidateOptions) error {
 			}
 		}
 
+		if d.ServiceName == "device-ascii-stream" && strings.EqualFold(protoString(d.Protocols["ascii-tcp"], "Terminator"), "SEMICOLON_FF") {
+			for _, r := range prof.DeviceResources {
+				if isWritable(r.Properties.ReadWrite) && strings.Contains(attrString(r, "writeVerifyCommand"), ";FF") {
+					add("device %q resource %q: writeVerifyCommand contains the configured ;FF terminator", label, r.Name)
+				}
+			}
+		}
+
 		pair := d.ProfileName + "\x00" + d.ServiceName
 		if checkedPair[pair] {
 			continue
@@ -358,8 +367,10 @@ func checkDeviceProtocols(d DeviceSpec) []string {
 				out = append(out, fmt.Sprintf("ascii-tcp Terminator %q must be CRLF, LF, CR, or SEMICOLON_FF", term))
 			}
 		}
-		if ms, set, err := protoInt(props, "TimeoutMs"); set && (err != nil || ms <= 0) {
-			out = append(out, fmt.Sprintf("ascii-tcp TimeoutMs %q must be a positive integer", protoString(props, "TimeoutMs")))
+		for _, key := range []string{"TimeoutMs", "RequestTimeoutMs"} {
+			if ms, set, err := protoInt(props, key); set && (err != nil || ms <= 0 || int64(ms) > math.MaxInt64/int64(time.Millisecond)) {
+				out = append(out, fmt.Sprintf("ascii-tcp %s %q must be a positive integer representable in milliseconds", key, protoString(props, key)))
+			}
 		}
 	case "device-ethernetip":
 		props, ok := d.Protocols["ethernetip"]
@@ -515,10 +526,22 @@ func checkASCIIAttrs(r profileResource) []string {
 				out = append(out, fmt.Sprintf("writeTemplate does not parse: %v", err))
 			}
 		}
-		if ack := attrString(r, "writeAckRegex"); ack != "" {
-			if _, err := regexp.Compile(ack); err != nil {
-				out = append(out, fmt.Sprintf("writeAckRegex does not compile: %v", err))
+		for _, key := range []string{"writeAckRegex", "writePendingRegex", "writeVerifyRegex"} {
+			if pattern := attrString(r, key); pattern != "" {
+				if _, err := regexp.Compile(pattern); err != nil {
+					out = append(out, fmt.Sprintf("%s does not compile: %v", key, err))
+				}
 			}
+		}
+		if attrString(r, "writePendingRegex") != "" && attrString(r, "writeAckRegex") == "" {
+			out = append(out, "writePendingRegex requires writeAckRegex")
+		}
+		verify := attrString(r, "writeVerifyCommand")
+		if (verify != "") != (attrString(r, "writeVerifyRegex") != "") {
+			out = append(out, "writeVerifyCommand and writeVerifyRegex must be configured together")
+		}
+		if strings.ContainsAny(verify, "\r\n") {
+			out = append(out, "writeVerifyCommand contains a line terminator")
 		}
 	}
 	return out

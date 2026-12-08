@@ -209,7 +209,7 @@ deviceResources:
     attributes: { readCommand: "T?", readRegex: "^T=(" }
     properties: { valueType: "Float32", readWrite: "R" }
   - name: "SP"
-    attributes: { readCommand: "SP?", readRegex: "^SP=(.*)$", writeTemplate: "SET:{{if .}}ON" }
+    attributes: { readCommand: "SP?", readRegex: "^SP=(.*)$", writeTemplate: "SET:{{if .}}ON", writePendingRegex: "(", writeVerifyCommand: "ERR?;FF" }
     properties: { valueType: "Float32", readWrite: "RW" }
   - name: "EmptyWrite"
     attributes: {}
@@ -239,7 +239,7 @@ deviceList:
     serviceName: "device-ascii-stream"
     profileName: "ASCII"
     protocols:
-      ascii-tcp: { Host: "10.10.0.30", Port: "9001" }
+      ascii-tcp: { Host: "10.10.0.30", Port: "9001", Terminator: "SEMICOLON_FF", RequestTimeoutMs: -1 }
   - name: "PLC-01"
     serviceName: "device-ethernetip"
     profileName: "Not-In-Catalog"
@@ -264,6 +264,11 @@ deviceList:
 		`"Meter-01": duplicate name`,
 		`readRegex does not compile`,
 		`writeTemplate does not parse`,
+		`writePendingRegex does not compile`,
+		`writePendingRegex requires writeAckRegex`,
+		`writeVerifyCommand and writeVerifyRegex must be configured together`,
+		`writeVerifyCommand contains the configured ;FF terminator`,
+		`RequestTimeoutMs "-1"`,
 		`writable resource missing attribute writeTemplate`,
 		`serviceName "device-ethernetip" is not shipped`,
 		`profile "Not-In-Catalog" not found`,

@@ -1,9 +1,11 @@
-.PHONY: test up down smoke logs images push bundle version release up-remote
+.PHONY: test up down smoke logs images push bundle version registry release up-remote
 
 # Dev = the production stack + a dev layer (builds, simulators, fake external broker).
 COMPOSE  = docker compose -f stack/compose.yaml -f dev/compose.override.yaml --env-file dev/dev.env
 VERSION  = $(shell sed -n 's/^version: *"\(.*\)"/\1/p' stack/manifest.yaml)
-REGISTRY = $(shell sed -n 's/^registry: *"\(.*\)"/\1/p' stack/manifest.yaml)
+# Registry path of this GitLab project (scripts/registry.sh): override with REGISTRY=..., or GitLab CI
+# supplies CI_REGISTRY_IMAGE. Evaluated once per make run.
+REGISTRY := $(shell scripts/registry.sh)
 CUSTOM_IMAGES = device-ethernetip:device-services/device-ethernetip \
                 device-ascii-stream:device-services/device-ascii-stream \
                 edgex-config-sync:config-sync app-timescale-export:app-services/app-timescale-export
@@ -35,9 +37,13 @@ logs:
 version:
 	@echo $(VERSION)
 
+registry:
+	@echo $(REGISTRY)
+
 # ---- release: one version for every custom image + the stack bundle ----
 
 images:
+	@test -n "$(REGISTRY)" || { echo "ERROR: registry path unknown (scripts/registry.sh); set REGISTRY=..." >&2; exit 1; }
 	@for pair in $(CUSTOM_IMAGES); do \
 		name=$${pair%%:*}; ctx=$${pair#*:}; \
 		echo "==> $(REGISTRY)/$$name:$(VERSION)"; \

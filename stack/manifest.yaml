@@ -1,10 +1,12 @@
 # Release manifest of the edge stack shared with edgex-fleet-config.
 # One version identifies everything that runs on a gateway:
-#   - custom images ${registry}/<name>:${version}
+#   - custom images <registry>/<name>:<version>, where <registry> is registry_host plus the
+#     GitLab project path of this repository (scripts/registry.sh), e.g.
+#     gitregistry.cnpem.br/<namespace>/edgex-platform/device-ascii-stream:1.0.0
 #   - the upstream EdgeX images pinned in compose.yaml
 #   - compose.yaml and default service configuration files in this folder
 version: "1.0.0"
-registry: "registry.local/edgex"
+registry_host: "gitregistry.cnpem.br"
 edgex_version: "4.0.2"
 
 # Device services this stack ships (enforced via ALLOWED_SERVICES in edgex-config-sync).

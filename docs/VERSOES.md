@@ -12,6 +12,16 @@ Use o formato `maior.menor.correção`. Aumente a correção para um conserto qu
 2. Rode `make release`. O [Makefile](../Makefile) exige uma árvore de trabalho limpa e uma tag local ainda livre. Ele constrói e publica as imagens de `device-ethernetip`, `device-ascii-stream`, `edgex-config-sync` e `app-timescale-export`. Depois empacota o conteúdo de `stack/` em `dist/edge-stack-X.Y.Z.tar.gz` e cria a tag local `vX.Y.Z`.
 3. Envie a tag ao GitLab com `git push origin vX.Y.Z`, substituindo o exemplo pela versão publicada. No repositório `edgex-fleet-config`, rode `make import-stack VERSION=X.Y.Z` para importar o Compose e a versão das imagens do mesmo pacote. Revise e registre os arquivos importados no mesmo commit. Teste o deploy em um gateway antes de ampliar a atualização.
 
+## Para onde as imagens são publicadas?
+
+O GitLab dá a cada projeto um registry de imagens, e o endereço dele segue o caminho do projeto. Para este repositório, hoje, é `gitregistry.cnpem.br/rafael.cardoso/edgex-platform`, e cada imagem fica embaixo dele, como `.../edgex-platform/device-ascii-stream:1.0.0`.
+
+Nenhum arquivo escreve esse caminho por inteiro. O [manifesto](../stack/manifest.yaml) guarda só o servidor (`registry_host`), e o [scripts/registry.sh](../scripts/registry.sh) completa com o caminho do projeto, lido do remote `origin`. Se o repositório mudar de lugar no GitLab (por exemplo, de uma conta pessoal para um grupo), o nome das imagens acompanha sem editar nada. Para conferir antes de publicar, rode `make registry`.
+
+Dois jeitos de mudar o resultado, se precisar:
+- `make release REGISTRY=outro/caminho` usa o caminho dado, do jeito que está;
+- dentro do GitLab CI, o próprio GitLab informa o caminho do projeto (`CI_REGISTRY_IMAGE`), e ele é usado.
+
 ## Por que o exportador também registra a versão do SDK?
 
 Quando o exportador precisa guardar eventos para tentar a entrega mais tarde, a biblioteca do EdgeX verifica a versão das tabelas usadas para isso. Sem saber com qual versão da biblioteca foi construído, o programa pode interpretar as tabelas como incompatíveis e falhar ao iniciar. O [Dockerfile do exportador](../app-services/app-timescale-export/Dockerfile) lê a versão do SDK no `go.mod` e grava essa informação no executável. O processo de publicação também fornece a versão do próprio programa. Preserve as duas se mudar o modo de construir a imagem.

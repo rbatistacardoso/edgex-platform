@@ -14,7 +14,7 @@ Each gateway supplies values through `.env` (formed in `edgex-fleet-config` from
 
 For development, a [Compose override](../../dev/compose.override.yaml) adds local builds, simulated instruments and a broker that stands in for the plant. This lets the smoke test exercise the same production Compose topology.
 
-The version in the manifest identifies both the custom images published by `make push` and the archive produced by `make bundle`. Running `make release` builds and publishes all custom images, creates `dist/edge-stack-X.Y.Z.tar.gz`, and tags `vX.Y.Z`. In `edgex-fleet-config`, operators run `make import-stack VERSION=X.Y.Z` and commit the imported Compose file, image version and checksum record together. See the [publication guide](../VERSOES.md) for the procedure.
+The version in the manifest identifies the custom images published by `make push` and the Git tag `vX.Y.Z` that `make release` creates; the tag fixes the matching `stack/` files. In `edgex-fleet-config`, operators set `STACK_VERSION` to that version and copy any changed `stack/` files (`compose.yaml`, exporter settings, `rules.json`), committing them together. See the [publication guide](../VERSOES.md) for the procedure.
 
 ## What this means for operators
 

@@ -1,4 +1,4 @@
-.PHONY: test up down smoke logs images push bundle version registry release up-remote
+.PHONY: test up down smoke logs images push version registry release up-remote
 
 # Dev = the production stack + a dev layer (builds, simulators, fake external broker).
 COMPOSE  = docker compose -f stack/compose.yaml -f dev/compose.override.yaml --env-file dev/dev.env
@@ -40,7 +40,7 @@ version:
 registry:
 	@echo $(REGISTRY)
 
-# ---- release: one version for every custom image + the stack bundle ----
+# ---- release: one version for every custom image, tagged in Git with the matching stack/ files ----
 
 images:
 	@test -n "$(REGISTRY)" || { echo "ERROR: registry path unknown (scripts/registry.sh); set REGISTRY=..." >&2; exit 1; }
@@ -53,13 +53,8 @@ images:
 push: images
 	@for pair in $(CUSTOM_IMAGES); do docker push $(REGISTRY)/$${pair%%:*}:$(VERSION) || exit 1; done
 
-bundle:
-	mkdir -p dist
-	tar -czf dist/edge-stack-$(VERSION).tar.gz -C stack .
-	@echo "dist/edge-stack-$(VERSION).tar.gz"
-
 release:
 	@test -z "$$(git status --porcelain)"
 	@test -n "$(VERSION)" && ! git rev-parse -q --verify "refs/tags/v$(VERSION)" >/dev/null
-	$(MAKE) push bundle
+	$(MAKE) push
 	git tag -a v$(VERSION) -m "Release $(VERSION)"

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "profile-lab": {
+      "args": [
+        "mcp",
+        "--upstream",
+        "127.0.0.1:9101",
+        "--run-dir",
+        "/home/rafael/Developer/Gitlab/EdgeX/edgex-platform/.profile-lab/runs/20261208-090952",
+        "--probe-allow",
+        "\\?$"
+      ],
+      "command": "/home/rafael/Developer/Gitlab/EdgeX/edgex-platform/bin/profile-lab"
+    }
+  }
+}

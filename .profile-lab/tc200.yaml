@@ -1,0 +1,57 @@
+name: "TC-200-Profile"
+manufacturer: "TC"
+model: "TC-200"
+description: "TC-200 temperature controller, ASCII over TCP, commands and replies terminated by CR only. Read-only profile; OUT? is not modelled because it replies with two lines."
+labels: ["ascii-tcp"]
+deviceResources:
+  - name: "Identification"
+    description: "Instrument identification (command *IDN?)"
+    attributes:
+      readCommand: "*IDN?"
+      readRegex: '^(TC-200,.*)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+  - name: "Temperature1"
+    description: "Channel 1 temperature or sensor status word (command T1?)"
+    attributes:
+      readCommand: "T1?"
+      readRegex: '^T1 ([+-]\d+\.\d|[A-Z_]+)(?: C)?$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+      units: "C"
+  - name: "Temperature2"
+    description: "Channel 2 temperature or sensor status word such as SENSOR_OPEN (command T2?)"
+    attributes:
+      readCommand: "T2?"
+      readRegex: '^T2 ([+-]\d+\.\d|[A-Z_]+)(?: C)?$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+      units: "C"
+  - name: "Setpoint"
+    description: "Temperature setpoint (command SP?)"
+    attributes:
+      readCommand: "SP?"
+      readRegex: '^SP ([+-]\d+\.\d)$'
+    properties:
+      valueType: "Float32"
+      readWrite: "R"
+      units: "C"
+  - name: "LastAlarm"
+    description: "Last alarm, e.g. 'T1 HIGH' or 'NONE' (command ALM?)"
+    attributes:
+      readCommand: "ALM?"
+      readRegex: '^ALM (.+)$'
+    properties:
+      valueType: "String"
+      readWrite: "R"
+deviceCommands:
+  - name: "Status"
+    readWrite: "R"
+    resourceOperations:
+      - deviceResource: "Temperature1"
+      - deviceResource: "Temperature2"
+      - deviceResource: "Setpoint"
+      - deviceResource: "LastAlarm"

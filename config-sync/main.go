@@ -190,11 +190,12 @@ func runSync(ctx context.Context, client *http.Client, cfg Config, opts Validate
 		return fmt.Errorf("profile sync: %w", err)
 	}
 
+	// Devices are created only after each driver has loaded its profile cache;
+	// see waitForDeviceService for why the record alone is not enough.
 	services := uniqueServices(spec.DeviceList)
 	for _, svc := range services {
-		log.Printf("Waiting for device service %q to register in core-metadata...", svc)
-		svcURL := fmt.Sprintf("%s/api/v3/deviceservice/name/%s", cfg.CoreMetadataURL, url.PathEscape(svc))
-		if err := waitUntilReady(ctx, client, svcURL); err != nil {
+		log.Printf("Waiting for device service %q to finish starting...", svc)
+		if err := waitForDeviceService(ctx, client, cfg.CoreMetadataURL, svc); err != nil {
 			return fmt.Errorf("device service %q not ready: %w", svc, err)
 		}
 	}
@@ -449,6 +450,101 @@ func deleteDevice(ctx context.Context, client *http.Client, baseURL, name string
 	return nil
 }
 
+// pollInterval is how long the waits below pause between attempts. Tests shorten it.
+var pollInterval = 2 * time.Second
+
+// deviceServiceRecord is the part of core-metadata's device service record we read:
+// where the driver listens and when it last registered itself.
+type deviceServiceRecord struct {
+	Service struct {
+		BaseAddress string `json:"baseAddress"`
+		Created     int64  `json:"created"`
+		Modified    int64  `json:"modified"`
+	} `json:"service"`
+}
+
+// waitForDeviceService returns once the driver named svc can safely receive new devices.
+//
+// Why this is more than "the record exists": a device-sdk-go v4 driver opens its HTTP port
+// and subscribes to core-metadata's "device added" events before it loads its profile cache.
+// If a device is created in that gap, the driver panics and Docker restarts it. The record in
+// core-metadata survives restarts, so it can exist long before the new driver is ready.
+//
+// What we rely on: the driver registers itself again (core-metadata bumps "modified") only
+// after the cache is loaded. So we ask the driver's own /api/v3/ping and remember the last time
+// it did not answer. If it never failed, it was already running before we started. If it did
+// fail, it was (re)starting, and we wait until its registration is newer than that failure.
+// A brand-new record is also fine: the first registration happens after the cache, too.
+func waitForDeviceService(ctx context.Context, client *http.Client, metadataURL, svc string) error {
+	recordURL := fmt.Sprintf("%s/api/v3/deviceservice/name/%s", metadataURL, url.PathEscape(svc))
+	var lastFailure int64 // milliseconds since 1970; 0 means the ping has not failed yet
+	for {
+		// waiting says what we are still waiting for, so a timeout explains itself.
+		var waiting string
+		rec, err := getDeviceServiceRecord(ctx, client, recordURL)
+		switch {
+		case err != nil:
+			waiting = fmt.Sprintf("its record in core-metadata (%v)", err)
+		case rec.Service.BaseAddress == "":
+			waiting = "a baseAddress in its core-metadata record"
+		case !endpointAnswers(ctx, client, strings.TrimRight(rec.Service.BaseAddress, "/")+"/api/v3/ping"):
+			lastFailure = time.Now().UnixMilli()
+			waiting = "its ping at " + rec.Service.BaseAddress
+		case lastFailure == 0 || max(rec.Service.Created, rec.Service.Modified) > lastFailure:
+			return nil
+		default:
+			waiting = "it to register again after starting (profile cache not loaded yet)"
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for %s: %w", waiting, ctx.Err())
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+// getDeviceServiceRecord fetches one device service record from core-metadata.
+// It fails while the driver has never registered (HTTP 404) or core-metadata misbehaves.
+func getDeviceServiceRecord(ctx context.Context, client *http.Client, endpoint string) (deviceServiceRecord, error) {
+	var rec deviceServiceRecord
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return rec, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return rec, err
+	}
+	defer resp.Body.Close()
+	body, err := readLimitedBody(resp.Body)
+	if err != nil {
+		return rec, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return rec, fmt.Errorf("GET %s returned HTTP %d", endpoint, resp.StatusCode)
+	}
+	if err := json.Unmarshal(body, &rec); err != nil {
+		return rec, fmt.Errorf("decode %s: %w", endpoint, err)
+	}
+	return rec, nil
+}
+
+// endpointAnswers makes one GET and reports whether it came back with a 2xx status.
+func endpointAnswers(ctx context.Context, client *http.Client, endpoint string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+// waitUntilReady polls endpoint until it answers with a 2xx status or ctx runs out.
 func waitUntilReady(ctx context.Context, client *http.Client, endpoint string) error {
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -466,7 +562,7 @@ func waitUntilReady(ctx context.Context, client *http.Client, endpoint string) e
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("timed out waiting for %s: %w", endpoint, ctx.Err())
-		case <-time.After(2 * time.Second):
+		case <-time.After(pollInterval):
 		}
 	}
 }

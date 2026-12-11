@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -53,6 +55,7 @@ deviceList:
 
 	var putProfiles, deletedStale, createdNew, updatedExisting bool
 	var force207Error bool
+	var srvURL string // set right after the server starts; used as the drivers' baseAddress
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v3/device" {
@@ -93,7 +96,8 @@ deviceList:
 			putProfiles = true
 			w.WriteHeader(http.StatusOK)
 		case strings.HasPrefix(r.URL.Path, "/api/v3/deviceservice/name/"):
-			w.WriteHeader(http.StatusOK)
+			// The driver "lives" on this same server, so its ping is the /api/v3/ping case above.
+			_ = json.NewEncoder(w).Encode(map[string]any{"service": map[string]any{"baseAddress": srvURL, "modified": 1}})
 		case r.URL.Path == "/api/v3/device/all":
 			if r.URL.Query().Get("labels") != managedLabel {
 				t.Errorf("expected labels=%s, got %q", managedLabel, r.URL.RawQuery)
@@ -129,6 +133,7 @@ deviceList:
 		}
 	}))
 	defer srv.Close()
+	srvURL = srv.URL
 
 	cfg := Config{
 		CoreMetadataURL: srv.URL,
@@ -526,6 +531,115 @@ func TestRejectTrailingEquipmentDocuments(t *testing.T) {
 			err := mustValidate(t, map[string]string{"pm.yaml": tc.profile}, tc.devices, ValidateOptions{})
 			if err == nil || !strings.Contains(err.Error(), "one YAML document") {
 				t.Fatalf("expected trailing document error, got %v", err)
+			}
+		})
+	}
+}
+
+// TestWaitForDeviceServiceWaitsForReRegistration replays the make-up race: core-metadata still
+// holds the driver's record from the last run, the driver restarts, its ping comes back, and only
+// later does it register again (after loading its profile cache). Devices must wait for that.
+func TestWaitForDeviceServiceWaitsForReRegistration(t *testing.T) {
+	defer func(old time.Duration) { pollInterval = old }(pollInterval)
+	pollInterval = 10 * time.Millisecond
+
+	var pings atomic.Int32 // how many times the driver's ping was called
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/ping":
+			// The first two pings hit a driver that is still restarting.
+			if pings.Add(1) <= 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		case "/api/v3/deviceservice/name/device-modbus":
+			// Old registration until the driver has answered two pings, then a fresh one.
+			modified := int64(1000)
+			if pings.Load() >= 4 {
+				modified = time.Now().UnixMilli()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"service": map[string]any{"baseAddress": srvURL, "created": 1, "modified": modified}})
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := waitForDeviceService(ctx, srv.Client(), srv.URL, "device-modbus"); err != nil {
+		t.Fatalf("waitForDeviceService: %v", err)
+	}
+	// Ping 3 already answered, but the record was still old: returning there is the bug.
+	if got := pings.Load(); got != 5 {
+		t.Fatalf("expected to return on the 5th ping, after the fresh registration; returned after %d", got)
+	}
+}
+
+// TestWaitForDeviceServiceCases covers a driver that was already running before the sync,
+// a driver that has never registered, and one that keeps an old registration forever.
+func TestWaitForDeviceServiceCases(t *testing.T) {
+	defer func(old time.Duration) { pollInterval = old }(pollInterval)
+	pollInterval = 10 * time.Millisecond
+
+	cases := []struct {
+		name       string
+		record     func(base string) (int, string) // HTTP status and body for the record
+		pingOK     func(n int32) bool
+		wantErrHas string // empty means it must succeed
+	}{
+		{
+			name: "already running: old record, ping answers at once",
+			record: func(base string) (int, string) {
+				return 200, fmt.Sprintf(`{"service":{"baseAddress":%q,"modified":1000}}`, base)
+			},
+			pingOK: func(int32) bool { return true },
+		},
+		{
+			name:       "never registered",
+			record:     func(string) (int, string) { return 404, `{}` },
+			pingOK:     func(int32) bool { return true },
+			wantErrHas: "its record in core-metadata",
+		},
+		{
+			name: "restarted but never registers again",
+			record: func(base string) (int, string) {
+				return 200, fmt.Sprintf(`{"service":{"baseAddress":%q,"modified":1000}}`, base)
+			},
+			pingOK:     func(n int32) bool { return n > 1 },
+			wantErrHas: "register again",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var pings atomic.Int32
+			var srvURL string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v3/ping" {
+					if !tc.pingOK(pings.Add(1)) {
+						w.WriteHeader(http.StatusServiceUnavailable)
+					}
+					return
+				}
+				status, body := tc.record(srvURL)
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			srvURL = srv.URL
+
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			err := waitForDeviceService(ctx, srv.Client(), srv.URL, "device-x")
+			if tc.wantErrHas == "" && err != nil {
+				t.Fatalf("expected success, got %v", err)
+			}
+			if tc.wantErrHas != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErrHas)) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErrHas, err)
 			}
 		})
 	}

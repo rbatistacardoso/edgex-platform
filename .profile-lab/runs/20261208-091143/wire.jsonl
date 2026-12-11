@@ -1,0 +1,43 @@
+{"seq":1,"time":"2026-12-08T09:11:49.544794212-03:00","conn":1,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":2,"time":"2026-12-08T09:11:49.545300149-03:00","conn":1,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":3,"time":"2026-12-08T09:11:52.547700685-03:00","conn":1,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":4,"time":"2026-12-08T09:11:52.55453582-03:00","conn":2,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":5,"time":"2026-12-08T09:11:52.554697692-03:00","conn":2,"who":"probe","kind":"send","text":"*IDN?\\r","hex":"2a49444e3f0d"}
+{"seq":6,"time":"2026-12-08T09:11:52.554748523-03:00","conn":2,"who":"probe","kind":"recv","text":"TC-200 READY\\rTC-200,SN 004512,FW 1.4\\r","hex":"54432d3230302052454144590d54432d3230302c534e203030343531322c465720312e340d"}
+{"seq":7,"time":"2026-12-08T09:11:54.057169094-03:00","conn":2,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":8,"time":"2026-12-08T09:11:56.424092291-03:00","conn":3,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":9,"time":"2026-12-08T09:11:56.4242502-03:00","conn":3,"who":"probe","kind":"send","text":"T1?\\r","hex":"54313f0d"}
+{"seq":10,"time":"2026-12-08T09:11:56.424278948-03:00","conn":3,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":11,"time":"2026-12-08T09:11:56.42441438-03:00","conn":3,"who":"probe","kind":"recv","text":"T1 +023.2 C\\r","hex":"5431202b3032332e3220430d"}
+{"seq":12,"time":"2026-12-08T09:11:57.925348893-03:00","conn":3,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":13,"time":"2026-12-08T09:11:57.932168207-03:00","conn":4,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":14,"time":"2026-12-08T09:11:57.93224836-03:00","conn":4,"who":"probe","kind":"send","text":"T2?\\r","hex":"54323f0d"}
+{"seq":15,"time":"2026-12-08T09:11:57.932285926-03:00","conn":4,"who":"probe","kind":"recv","text":"TC-200 READY\\rT2 SENSOR_OPEN\\r","hex":"54432d3230302052454144590d54322053454e534f525f4f50454e0d"}
+{"seq":16,"time":"2026-12-08T09:11:58.692879323-03:00","conn":4,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":17,"time":"2026-12-08T09:11:58.70114158-03:00","conn":5,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":18,"time":"2026-12-08T09:11:58.701282462-03:00","conn":5,"who":"probe","kind":"send","text":"SP?\\r","hex":"53503f0d"}
+{"seq":19,"time":"2026-12-08T09:11:58.701332346-03:00","conn":5,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":20,"time":"2026-12-08T09:11:58.701639687-03:00","conn":5,"who":"probe","kind":"recv","text":"SP +025.0\\r","hex":"5350202b3032352e300d"}
+{"seq":21,"time":"2026-12-08T09:12:00.202462223-03:00","conn":5,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":22,"time":"2026-12-08T09:12:00.208613939-03:00","conn":6,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":23,"time":"2026-12-08T09:12:00.208764593-03:00","conn":6,"who":"probe","kind":"send","text":"OUT?\\r","hex":"4f55543f0d"}
+{"seq":24,"time":"2026-12-08T09:12:00.208827569-03:00","conn":6,"who":"probe","kind":"recv","text":"TC-200 READY\\rOUT1 ON\\rOUT2 OFF\\r","hex":"54432d3230302052454144590d4f555431204f4e0d4f555432204f46460d"}
+{"seq":25,"time":"2026-12-08T09:12:01.714259366-03:00","conn":6,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":26,"time":"2026-12-08T09:12:01.720583491-03:00","conn":7,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":27,"time":"2026-12-08T09:12:01.720660752-03:00","conn":7,"who":"probe","kind":"send","text":"ALM?\\r","hex":"414c4d3f0d"}
+{"seq":28,"time":"2026-12-08T09:12:01.720807682-03:00","conn":7,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":29,"time":"2026-12-08T09:12:01.720851466-03:00","conn":7,"who":"probe","kind":"recv","text":"ALM T1 HIGH\\r","hex":"414c4d20543120484947480d"}
+{"seq":30,"time":"2026-12-08T09:12:03.22176853-03:00","conn":7,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":31,"time":"2026-12-08T09:12:06.937139318-03:00","conn":8,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":32,"time":"2026-12-08T09:12:06.937257127-03:00","conn":8,"who":"probe","kind":"send","text":"OUT1?\\r","hex":"4f5554313f0d"}
+{"seq":33,"time":"2026-12-08T09:12:06.937297612-03:00","conn":8,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":34,"time":"2026-12-08T09:12:06.937396553-03:00","conn":8,"who":"probe","kind":"recv","text":"ERR 01\\r","hex":"4552522030310d"}
+{"seq":35,"time":"2026-12-08T09:12:08.438309641-03:00","conn":8,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":36,"time":"2026-12-08T09:12:08.443975206-03:00","conn":9,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":37,"time":"2026-12-08T09:12:08.444143197-03:00","conn":9,"who":"probe","kind":"send","text":"OUT2?\\r","hex":"4f5554323f0d"}
+{"seq":38,"time":"2026-12-08T09:12:08.444534016-03:00","conn":9,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":39,"time":"2026-12-08T09:12:08.445008274-03:00","conn":9,"who":"probe","kind":"recv","text":"ERR 01\\r","hex":"4552522030310d"}
+{"seq":40,"time":"2026-12-08T09:12:09.954885669-03:00","conn":9,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":41,"time":"2026-12-08T09:12:09.961098759-03:00","conn":10,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":42,"time":"2026-12-08T09:12:09.961510218-03:00","conn":10,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":43,"time":"2026-12-08T09:12:24.976328454-03:00","conn":10,"who":"probe","kind":"close","text":"probe finished"}

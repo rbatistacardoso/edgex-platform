@@ -28,3 +28,25 @@ Passos:
 
 Fora do teste, de propósito: tudo que tem `!`, `SEM!TXT` (escrita em broadcast 254),
 `ATM?`/`VAC?` (calibração).
+
+## Corrida no `make up`: drivers reiniciam uma vez — iniciado 2026-12-10
+
+Sintoma: no `make up` do fleet, `device-ascii-stream`, `device-ethernetip` e `device-modbus`
+dão `panic` (nil pointer em `profileCache.ForName`, device-sdk-go v4.0.0) e voltam com
+`RestartCount=1`. Um gate de saúde no deploy veria esse reinício.
+
+Causa (conferida no código do SDK e na stack local): o driver assina os eventos do
+core-metadata e abre a porta HTTP (`/api/v3/ping`) **antes** de carregar o cache de perfis.
+O registro do driver no core-metadata fica no banco de uma execução para outra, então o
+config-sync achava o registro antigo e criava os devices cedo demais. Esperar só o ping do
+driver não basta: ele responde alguns milissegundos antes do cache existir.
+
+Decisão: o driver se registra de novo (atualiza `modified` no core-metadata) só **depois** de
+carregar o cache. O config-sync espera o registro, lê o `baseAddress`, consulta o ping do
+driver e, se em algum momento o ping falhou (driver reiniciando), espera o `modified` passar
+do instante dessa falha. Nenhuma variável nova; o prazo continua `WAIT_TIMEOUT_SECONDS`.
+
+- [x] 1. `waitForDeviceService` em `config-sync/main.go`, chamado por `runSync`
+- [x] 2. Teste com core-metadata e driver falsos (`main_test.go`)
+- [x] 3. `config-sync/README.md`, `docs/CONFIGURACAO.md` (passo 3) e `edgex-fleet-config/docs/DEPLOY.md` atualizados
+- [ ] 4. Nova release do `edgex-config-sync` e `STACK_VERSION` no fleet (não feito aqui; sem deploy)

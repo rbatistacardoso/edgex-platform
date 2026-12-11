@@ -1,0 +1,18 @@
+{"seq":1,"time":"2026-12-08T09:10:51.910310073-03:00","conn":1,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":2,"time":"2026-12-08T09:10:51.912990055-03:00","conn":1,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":3,"time":"2026-12-08T09:10:54.914151925-03:00","conn":1,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":4,"time":"2026-12-08T09:10:55.318525907-03:00","conn":2,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":5,"time":"2026-12-08T09:10:55.318670306-03:00","conn":2,"who":"probe","kind":"send","text":"*IDN?\\r","hex":"2a49444e3f0d"}
+{"seq":6,"time":"2026-12-08T09:10:55.318788669-03:00","conn":2,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":7,"time":"2026-12-08T09:10:55.318843462-03:00","conn":2,"who":"probe","kind":"recv","text":"TC-200,SN 004512,FW 1.4\\r","hex":"54432d3230302c534e203030343531322c465720312e340d"}
+{"seq":8,"time":"2026-12-08T09:10:56.819360794-03:00","conn":2,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":9,"time":"2026-12-08T09:10:56.825305277-03:00","conn":3,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":10,"time":"2026-12-08T09:10:56.825407154-03:00","conn":3,"who":"probe","kind":"send","text":"T1?\\r","hex":"54313f0d"}
+{"seq":11,"time":"2026-12-08T09:10:56.825437922-03:00","conn":3,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":12,"time":"2026-12-08T09:10:56.825932709-03:00","conn":3,"who":"probe","kind":"recv","text":"T1 +023.2 C\\r","hex":"5431202b3032332e3220430d"}
+{"seq":13,"time":"2026-12-08T09:10:58.326619744-03:00","conn":3,"who":"probe","kind":"close","text":"probe finished"}
+{"seq":14,"time":"2026-12-08T09:10:58.334177442-03:00","conn":4,"who":"probe","kind":"open","text":"probe ⇄ instrument 127.0.0.1:9101"}
+{"seq":15,"time":"2026-12-08T09:10:58.334312414-03:00","conn":4,"who":"probe","kind":"send","text":"T2?\\r","hex":"54323f0d"}
+{"seq":16,"time":"2026-12-08T09:10:58.33437795-03:00","conn":4,"who":"probe","kind":"recv","text":"TC-200 READY\\r","hex":"54432d3230302052454144590d"}
+{"seq":17,"time":"2026-12-08T09:10:58.334445643-03:00","conn":4,"who":"probe","kind":"recv","text":"T2 SENSOR_OPEN\\r","hex":"54322053454e534f525f4f50454e0d"}
+{"seq":18,"time":"2026-12-08T09:10:59.835219232-03:00","conn":4,"who":"probe","kind":"close","text":"probe finished"}
